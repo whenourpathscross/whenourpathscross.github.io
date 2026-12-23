@@ -41,5 +41,5 @@ Open **`js/activities.js`**. The instructions are at the top. Copy a block, chan
 - `js/logic.js`: how picks are ranked and how the best arrangement is chosen. Test: `node tests/logic.test.js`
 - `js/app.js`: every page, pop-up and action
 - `js/supabase.js`, `js/icons.js`: the Supabase library (v2.119.1) and the Lucide icons
-- `css/styles.css`: the original styles. `css/polish.css`: the design on top, loaded second
+- `css/styles.css`: the original styles. `css/polish.css`: the design on top, loaded second. `css/phone.css`: the mobile design pass, loaded last
 - `supabase/plans.sql`: the plans part of the database (already applied, kept for reference)

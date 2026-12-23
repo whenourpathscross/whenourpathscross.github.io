@@ -438,19 +438,44 @@
   function homePage(data) {
     const first = data?.profile?.display_name?.split(" ")[0];
     const picks = myPicks();
+    // each activity shows once: rows lower down skip what's already on the page
+    const shown = new Set();
+    const row = (list, n) => {
+      const fresh = list.filter((a) => !shown.has(a.id)).slice(0, n);
+      fresh.forEach((a) => shown.add(a.id));
+      return fresh.length ? cardRow(fresh) : "";
+    };
+    const culture = row(picks.filter((a) => a.benefit === "culturepass"), 5);
+    const top = row(picks, 4);
+    const cheap = row(picks.filter((a) => a.priceAfter <= 10), 5);
+    const good = row(ACTIVITIES.filter((a) => a.sustainable || a.category === "volunteering"), 5);
     const more = (query, label) => `<a class="more-link" href="${href("/discover")}${query}" aria-label="See all: ${label}">See all${icon("chevron-right")}</a>`;
-    const upcoming = (data?.plans || []).filter((p) => p.status !== "cancelled" && !isOver(p)).slice(0, 3);
-    return `<section class="hero"><img src="${IMG.garden}" alt="" width="1536" height="768"><div class="hero-copy"><h1>${first ? `Hello, ${esc(first)}&nbsp;♡` : "Different paths.<br>New shared experiences."}</h1><p>${first ? "Different paths. New shared experiences." : "Find something good to do, then bring your friends along."}</p>${btn({ to: "/discover", html: `${icon("compass")}Find something to do` })}</div></section>
+    const upcoming = (data?.plans || []).filter((p) => p.status !== "cancelled" && !isOver(p));
+    const next = upcoming.find((p) => p.status === "confirmed") || upcoming[0];
+    // with something planned, that comes first. Otherwise, the way in to finding something
+    const lead = next
+      ? `<h1 class="page-title hello">Hello, ${esc(first)}&nbsp;♡</h1>${nextUp(next)}`
+      : `<section class="hero"><img src="${IMG.garden}" alt="" width="1536" height="768"><div class="hero-copy"><h1>${first ? `Hello, ${esc(first)}&nbsp;♡` : "Different paths. New shared experiences."}</h1><p>${first ? "What would you like to do next?" : "Find something good to do, then bring your friends along."}</p>${btn({ to: "/discover", html: `${icon("compass")}Find something to do` })}</div></section>`;
+    const others = upcoming.filter((p) => p !== next).slice(0, 2);
+    return `${lead}
+${others.length ? section("Also coming up", "", `<div class="list-stack">${others.map(planRow).join("")}</div>`, `<a class="more-link" href="${href("/plans")}">All plans${icon("chevron-right")}</a>`) : ""}
 ${section(
       "I’m already…",
       "Doing something anyway? Let a friend join in.",
       `<div class="everyday">${EVERYDAY.map((e) => `<button type="button" class="everyday-btn" data-open="plan" data-kind="casual" data-target="${e.title}">${icon(e.icon)}${e.title}</button>`).join("")}</div>`
     )}
-${upcoming.length ? section("Coming up", "", `<div class="list-stack">${upcoming.map(planRow).join("")}</div>`, `<a class="more-link" href="${href("/plans")}">All plans${icon("chevron-right")}</a>`) : ""}
-${section("Picked for you", prefs.interests.length || prefs.budget !== "" || prefs.area || prefs.when ? "Based on what you told us you like." : "Tell us what you like to make these better.", cardRow(picks.slice(0, 5)), `<button type="button" class="more-link" data-open="prefs">${icon("sliders-horizontal")}Tune</button>`)}
-${section("Use your Culture Pass", "Arts and heritage your credits may cover.", cardRow(picks.filter((a) => a.benefit === "culturepass").slice(0, 5)), more("?benefit=culturepass", "Culture Pass"))}
-${section("Free and affordable", "$10 or less, after any benefits.", cardRow(picks.filter((a) => a.priceAfter <= 10 && a.benefit !== "culturepass").slice(0, 5)), more("?budget=10", "free and affordable"))}
-${section("Do some good together", "Volunteering and sustainable things to do.", cardRow(picks.filter((a) => a.sustainable || a.category === "volunteering").slice(0, 5)), more("?category=volunteering", "volunteering"))}`;
+${top ? section("Picked for you", prefs.interests.length || prefs.budget !== "" || prefs.area || prefs.when ? "Based on what you like." : "Tell us what you like to improve these.", top, `<button type="button" class="more-link" data-open="prefs">${icon("sliders-horizontal")}Tune</button>`) : ""}
+${culture ? section("Use your Culture Pass", "Your credits may cover these.", culture, more("?benefit=culturepass", "Culture Pass")) : ""}
+${cheap ? section("Free and affordable", "$10 or less, after any benefits.", cheap, more("?budget=10", "free and affordable")) : ""}
+${good ? section("Do some good together", "Volunteering and sustainable things.", good, more("?category=volunteering", "volunteering")) : ""}`;
+  }
+
+  function nextUp(p) {
+    const t = finalOf(p, "time");
+    const place = finalOf(p, "place");
+    const answers = p.replies.filter((r) => !r.host).length;
+    const line = t ? [timeLabel(t), place?.label].filter(Boolean).map(esc).join(" · ") : p.is_owner ? (answers ? `${answers} ${answers === 1 ? "friend has" : "friends have"} answered. Ready when you are.` : "Nobody has answered yet.") : `Waiting for ${esc(p.host)} to confirm.`;
+    return `<a class="next-up${t ? " is-confirmed" : ""}" href="${href("/plans")}#${p.id}"><span class="kicker">${t ? "Next up" : "In progress"}</span><h2>${esc(p.title)}</h2><p>${line}</p><span class="${cn(BTN_BASE, BTN_VARIANT.default, BTN_SIZE.default)}">${t ? "See the details" : p.is_owner && answers ? "See what suits everyone" : p.is_owner ? "Invite friends" : "See the plan"}</span></a>`;
   }
 
   const NO_FILTERS = { category: "", budget: "", benefit: "", area: "", when: "" };
@@ -461,6 +486,12 @@ ${section("Do some good together", "Volunteering and sustainable things to do.",
     history.replaceState(history.state, "", location.pathname + (q.size ? "?" + q : ""));
     render();
   }
+  const FILTERS = {
+    budget: ["You pay", [["", "Any price"], ["0", "Free"], ["10", "Up to $10"], ["20", "Up to $20"], ["50", "Up to $50"]]],
+    benefit: ["Benefits", [["", "All"], ["any", "Any benefit"], ...Object.entries(BENEFITS).map(([id, b]) => [id, b.name])]],
+    area: ["Where", [["", "Anywhere"], ...AREAS.map((a) => [a, a])]],
+    when: ["When", [["", "Any day"], ["weekday", "Weekdays"], ["weekend", "Weekends"]]],
+  };
   const passes = (a) =>
     (!filters.category || (filters.category === "sustainable" ? a.sustainable : a.category === filters.category)) &&
     (filters.budget === "" || a.priceAfter <= Number(filters.budget)) &&
@@ -471,18 +502,11 @@ ${section("Do some good together", "Volunteering and sustainable things to do.",
   function discoverPage() {
     const list = myPicks().filter(passes);
     const chip = (id, label, ic) => `<button type="button" class="chip${filters.category === id ? " selected" : ""}" data-act="category" data-id="${id}" aria-pressed="${filters.category === id}">${ic ? icon(ic) : ""}${esc(label)}</button>`;
-    const pickOne = (name, label, options) =>
-      `<label class="filter"><span>${label}</span><select data-filter="${name}" autocomplete="off">${options.map(([v, t]) => `<option value="${v}"${filters[name] === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>`;
-    const on = Object.values(filters).some((v) => v !== "");
+    const on = Object.entries(FILTERS).filter(([k]) => filters[k] !== "");
     return `${pageHeader({ title: "Discover", subtitle: "Look around freely. No account needed." })}
-<div class="chips" role="group" aria-label="Type of activity">${chip("", "All")}${Object.entries(CATEGORIES).map(([id, c]) => chip(id, c.label, c.icon)).join("")}${chip("sustainable", "Sustainable", "leaf")}</div>
-<div class="filters">
-${pickOne("budget", "You pay", [["", "Any price"], ["0", "Free"], ["10", "Up to $10"], ["20", "Up to $20"], ["50", "Up to $50"]])}
-${pickOne("benefit", "Benefits", [["", "All activities"], ["any", "Any benefit"], ...Object.entries(BENEFITS).map(([id, b]) => [id, b.name])])}
-${pickOne("area", "Where", [["", "Anywhere"], ...AREAS.map((a) => [a, a])])}
-${pickOne("when", "When", [["", "Any day"], ["weekday", "Weekdays"], ["weekend", "Weekends"]])}
-</div>
-<div class="result-bar"><p role="status">${list.length} ${list.length === 1 ? "activity" : "activities"}</p>${on ? '<button type="button" class="more-link" data-act="clear-filters">Clear filters</button>' : `<button type="button" class="more-link" data-open="prefs">${icon("sliders-horizontal")}Tune my picks</button>`}</div>
+<div class="chips" role="group" aria-label="Filters and types"><button type="button" class="chip" data-open="filters">${icon("sliders-horizontal")}Filters${on.length ? `<span class="count" aria-label="${on.length} on">${on.length}</span>` : ""}</button>${chip("", "All")}${Object.entries(CATEGORIES).map(([id, c]) => chip(id, c.label, c.icon)).join("")}${chip("sustainable", "Sustainable", "leaf")}</div>
+${on.length ? `<div class="on-row">${on.map(([k, [, options]]) => { const label = (options.find(([v]) => v === filters[k]) || [])[1] || filters[k]; return `<button type="button" class="chip is-on" data-act="filter-off" data-id="${k}" aria-label="Remove filter: ${esc(label)}">${esc(label)}${icon("x")}</button>`; }).join("")}</div>` : ""}
+<div class="result-bar"><p role="status">${list.length} ${list.length === 1 ? "activity" : "activities"}</p>${on.length || filters.category ? '<button type="button" class="more-link" data-act="clear-filters">Clear all</button>' : `<button type="button" class="more-link" data-open="prefs">${icon("sparkles")}Tune my picks</button>`}</div>
 ${list.length ? `<div class="act-list">${list.map(activityCard).join("")}</div>` : emptyState({ title: "Nothing fits all of that", text: "Try a wider price range or another area.", action: btn({ attrs: 'data-act="clear-filters"', html: "Clear filters" }) })}
 <details class="note-card"><summary>Where activities will come from</summary><p>These are proposed sources. None of them is connected to CrossPaths yet, and the activities above are samples.</p><ul>${Object.entries(SOURCES)
       .map(([name, s]) => `<li>${s.link ? `<a href="${esc(s.link)}" target="_blank" rel="noopener">${esc(name)}</a>` : `<strong>${esc(name)}</strong>`}<span>${esc(s.what)}</span></li>`)
@@ -501,7 +525,7 @@ ${list.length ? `<div class="act-list">${list.map(activityCard).join("")}</div>`
 
   function planRow(p) {
     const t = finalOf(p, "time") || (p.options.filter((o) => o.kind === "time").length === 1 ? p.options.find((o) => o.kind === "time") : null);
-    const state = p.status === "confirmed" ? "Confirmed" : p.status === "cancelled" ? "Cancelled" : "Open";
+    const state = p.status === "confirmed" ? "Confirmed" : p.status === "cancelled" ? "Cancelled" : p.is_owner && p.replies.length > 1 ? "To confirm" : "Open";
     return `<a class="list-row plan-row" href="${href("/plans")}#${p.id}"><div class="list-row-main"><strong>${esc(p.title)}</strong><p>${t ? timeLabel(t) : "Time still being decided"}</p><p>${p.is_owner ? "You’re hosting" : `${esc(p.host)} is hosting`} · ${coming(p)} in so far</p></div><span class="tag${p.status === "confirmed" ? " tag-green" : ""}">${state}</span>${icon("chevron-right")}</a>`;
   }
 
@@ -529,7 +553,7 @@ ${list.length ? `<div class="act-list">${list.map(activityCard).join("")}</div>`
     if (p.status === "confirmed") {
       const a = finalOf(p, "activity");
       const link = a && activityById(a.activity_id);
-      return `<section class="plan-card is-confirmed"><h2>${icon("check")}It’s happening</h2><ul class="arrangement">${arrangement(Object.fromEntries(KINDS.map(([k]) => [k, finalOf(p, k)])))}</ul>
+      return `<section class="plan-card is-confirmed"><svg class="cross${ui.celebrate === p.id ? " play" : ""}" viewBox="0 0 44 48" fill="none" aria-hidden="true"><path class="path" d="M8 43C8 24 32 28 32 8" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"></path><path class="path" d="M36 43C36 24 12 28 12 8" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"></path><path class="heart" d="M22 18C10 9 15 1 22 7C29 1 34 9 22 18Z" fill="currentColor"></path></svg><h2>It’s happening</h2><p class="next-step">Put it in your calendar and you’re set.</p><ul class="arrangement">${arrangement(Object.fromEntries(KINDS.map(([k]) => [k, finalOf(p, k)])))}</ul>
 <div class="btn-stack">${btn({ attrs: `data-act="calendar" data-id="${p.id}"`, html: `${icon("calendar-plus")}Add to my calendar` })}<a class="${cn(BTN_BASE, BTN_VARIANT.outline, BTN_SIZE.default)}" href="${esc(googleCalendar(p))}" target="_blank" rel="noopener">Open in Google Calendar</a>${link && officialLink(link) ? `<a class="more-link" href="${esc(officialLink(link))}" target="_blank" rel="noopener">Official site${icon("external-link")}</a>` : ""}</div></section>`;
     }
     if (p.kind === "casual") return `<section class="plan-card"><ul class="arrangement">${arrangement(Object.fromEntries(KINDS.map(([k]) => [k, p.options.find((o) => o.kind === k)])))}</ul></section>`;
@@ -584,7 +608,7 @@ ${ask
 <p class="small-print">Both are optional. They only help pick something fair, and are never shown next to your name.</p></div>`
       : ""}
 <p role="alert" class="form-error" hidden></p>
-${btn({ type: "submit", cls: "h-11", html: me ? "Update my answer" : "Send my answer" })}
+<div class="sheet-foot">${btn({ type: "submit", cls: "h-11", html: me ? "Update my answer" : "Send my answer" })}</div>
 </form>`;
   }
 
@@ -612,13 +636,24 @@ ${asking ? replyForm(p) : suggestForm(p)}
 ${repliesBlock(p)}`;
   }
 
+  /* where a plan has got to */
+  function steps(p) {
+    const answers = p.replies.filter((r) => !r.host).length;
+    const at = p.status === "confirmed" ? 3 : answers ? 2 : 1;
+    return `<ol class="steps">${["Invite", "Answers", "Confirmed"].map((label, i) => `<li class="${i + 1 < at || at === 3 ? "done" : i + 1 === at ? "now" : ""}"${i + 1 === at ? ' aria-current="step"' : ""}><i>${i + 1 < at || at === 3 ? icon("check") : i + 1}</i>${label}</li>`).join("")}</ol>`;
+  }
+
   function hostView(p) {
     const open = p.status === "open";
-    return `${planTitle(p, `You’re hosting · ${p.status === "open" ? "open for answers" : p.status}`)}
-${p.status !== "cancelled" ? `<div class="btn-stack">${open ? btn({ attrs: `data-open="share" data-target="${p.id}"`, html: `${icon("share-2")}Invite friends` }) : ""}${open ? btn({ variant: "outline", attrs: `data-open="confirm" data-target="${p.id}"`, html: `${icon("check")}Confirm the plan` }) : ""}</div>` : ""}
-${p.status === "cancelled" ? emptyState({ title: "Cancelled", text: "Anyone who opens the link will see that it’s off." }) : resultsBlock(p)}
-${repliesBlock(p)}
-<div class="plan-foot">${p.status === "confirmed" ? btn({ variant: "outline", size: "sm", attrs: `data-open="share" data-target="${p.id}"`, html: "Share link" }) : ""}${open ? "" : btn({ variant: "ghost", size: "sm", attrs: `data-act="plan-open" data-id="${p.id}"`, html: "Reopen" })}${p.status !== "cancelled" ? btn({ variant: "ghost", size: "sm", attrs: `data-act="plan-cancelled" data-id="${p.id}"`, html: "Cancel plan" }) : ""}${btn({ variant: "ghost", size: "sm", attrs: `data-act="plan-remove" data-id="${p.id}"`, html: `${icon("trash-2")}Delete` })}</div>`;
+    const answers = p.replies.filter((r) => !r.host).length;
+    const invite = (main) => btn({ variant: main ? "default" : "outline", cls: main ? "" : "square", attrs: `data-open="share" data-target="${p.id}" aria-label="Invite friends"`, html: `${icon("share-2")}${main ? "Invite friends" : ""}` });
+    const confirm = (main) => btn({ variant: main ? "default" : "outline", attrs: `data-open="confirm" data-target="${p.id}"`, html: `${icon("check")}Confirm the plan` });
+    return `${planTitle(p, "You’re hosting")}
+${open ? `<section class="status-card"><h2>${answers ? `${answers} ${answers === 1 ? "friend has" : "friends have"} answered` : "Send the link to get answers"}</h2><p>${answers ? "Confirm now, or wait for more people." : "Friends can answer in their browser, without the app."}</p>${steps(p)}</section>` : ""}
+${p.status === "cancelled" ? emptyState({ title: "Cancelled", text: "Anyone who opens the link will see that it’s off." }) : answers || p.status === "confirmed" || p.kind === "casual" ? resultsBlock(p) : ""}
+${p.status === "confirmed" || answers ? repliesBlock(p) : ""}
+${open ? `<div class="action-bar">${answers ? invite(false) + confirm(true) : invite(true)}</div>` : ""}
+<div class="plan-foot">${p.status === "confirmed" ? btn({ variant: "outline", size: "sm", attrs: `data-open="share" data-target="${p.id}"`, html: "Share link" }) : ""}${open && !answers ? btn({ variant: "ghost", size: "sm", attrs: `data-open="confirm" data-target="${p.id}"`, html: "Confirm anyway" }) : ""}${open ? "" : btn({ variant: "ghost", size: "sm", attrs: `data-act="plan-open" data-id="${p.id}"`, html: "Reopen" })}${p.status !== "cancelled" ? btn({ variant: "ghost", size: "sm", attrs: `data-act="plan-cancelled" data-id="${p.id}"`, html: "Cancel plan" }) : ""}${btn({ variant: "ghost", size: "sm", attrs: `data-act="plan-remove" data-id="${p.id}"`, html: `${icon("trash-2")}Delete` })}</div>`;
   }
 
   function plansPage(data) {
@@ -643,7 +678,7 @@ ${repliesBlock(p)}
     return `${head}${live.length ? `<div class="list-stack">${live.map(planRow).join("")}</div>` : emptyState({ title: "Nothing planned yet", text: "Pick an activity, or invite someone to what you’re already doing.", action: btn({ to: "/discover", html: `${icon("compass")}Find something to do` }) })}
 ${done.length ? `<h2 class="sub-heading">Past and cancelled</h2><div class="list-stack">${done.map(planRow).join("")}</div>` : ""}`;
   }
-  const loading = '<p class="quiet-note" role="status">Loading…</p>';
+  const loading = '<div class="skeleton" role="status" aria-label="Loading"><i></i><i></i><i></i></div>';
 
   /* someone opened an invitation link */
   function joinPage() {
@@ -818,10 +853,22 @@ ${btn({ variant: "ghost", size: "icon", attrs: `title="Block friend" data-act="f
       return {
         title: a.name,
         desc: `${CATEGORIES[a.category].label} · ${a.area} · ${whenLabel[a.when]}`,
-        inner: `<div class="act-detail">${a.sample ? '<p class="notice">Sample listing. The details and prices are made up.</p>' : ""}<p>${esc(a.about)}</p>
-<dl class="costs"><div><dt>Normal price</dt><dd>${money(a.price)}</dd></div>${b ? `<div><dt>${esc(b.name)}</dt><dd>−$${a.price - a.priceAfter}</dd></div>` : ""}<div class="total"><dt>You’d pay about</dt><dd>${a.priceAfter === 0 && b ? "$0" : money(a.priceAfter)}</dd></div></dl>
-${b ? `<p class="small-print">${a.sample ? "Simulated benefit. " : ""}${esc(b.who)}</p>` : ""}
-<div class="btn-stack">${btn({ attrs: `data-open="plan" data-target="${esc(a.id)}"`, html: `${icon("share-2")}Invite friends` })}${btn({ variant: "outline", attrs: `data-act="bucket-save" data-id="${esc(a.id)}"${saved ? " disabled" : ""}`, html: saved ? `${icon("check")}On your bucket list` : `${icon("plus")}Save to bucket list` })}${link ? `<a class="more-link" href="${esc(link)}" target="_blank" rel="noopener">${esc(a.source)} official site${icon("external-link")}</a>` : ""}</div></div>`,
+        inner: `<div class="act-detail"><div class="act-banner ${CATEGORIES[a.category].colour}">${icon(CATEGORIES[a.category].icon)}</div>
+<p style="margin-top:16px">${esc(a.about)}</p>
+<div class="big-price"><span>You’d pay about</span><strong>${a.priceAfter === 0 && b ? "$0" : money(a.priceAfter)}</strong></div>
+${b ? `<p class="cost-how">$${a.price} normally, −$${a.price - a.priceAfter} with ${esc(b.name)}. ${esc(b.who)}</p>` : ""}
+${a.sample ? `<p class="small-print">Sample listing. The details${b ? ", price and benefit" : " and price"} are made up.</p>` : ""}
+${link ? `<a class="more-link" href="${esc(link)}" target="_blank" rel="noopener">${esc(a.source)} official site${icon("external-link")}</a>` : ""}</div>
+<div class="sheet-foot">${btn({ variant: "outline", cls: "square", attrs: `data-act="bucket-save" data-id="${esc(a.id)}" aria-label="${saved ? "On your bucket list" : "Save to bucket list"}" title="${saved ? "On your bucket list" : "Save to bucket list"}"${saved ? " disabled" : ""}`, html: icon(saved ? "check" : "bookmark") })}${btn({ attrs: `data-open="plan" data-target="${esc(a.id)}"`, html: `${icon("share-2")}Invite friends` })}</div>`,
+      };
+    },
+    filters() {
+      return {
+        title: "Filters",
+        desc: "The list updates as you tap.",
+        inner: `<form class="modal-form" data-form="filters">${Object.entries(FILTERS)
+          .map(([name, [label, options]]) => `<fieldset class="answers wrap"><legend>${label}</legend>${options.map(([v, t]) => `<label class="pill"><input type="radio" name="${name}" value="${v}" autocomplete="off"${filters[name] === v ? " checked" : ""}><span>${esc(t)}</span></label>`).join("")}</fieldset>`)
+          .join("")}<div class="sheet-foot">${btn({ type: "submit", html: showCount() })}</div></form>`,
       };
     },
     prefs() {
@@ -833,7 +880,7 @@ ${b ? `<p class="small-print">${a.sample ? "Simulated benefit. " : ""}${esc(b.wh
 ${pick("budget", "I’d rather pay", [["", "Any price"], ["0", "Nothing"], ["10", "Up to $10"], ["20", "Up to $20"], ["50", "Up to $50"]])}
 <div class="form-row">${pick("area", "Near", [["", "Anywhere"], ...AREAS.map((a) => [a, a])])}${pick("when", "Usually free on", [["", "Any day"], ["weekday", "Weekdays"], ["weekend", "Weekends"]])}</div>
 <label class="check-line"><input type="checkbox" name="explore"${prefs.explore ? " checked" : ""}>Show me something new now and then</label>
-${btn({ type: "submit", cls: "h-11", html: "Save" })}</form>`,
+<div class="sheet-foot">${btn({ type: "submit", cls: "h-11", html: "Save" })}</div></form>`,
       };
     },
     share(d) {
@@ -844,11 +891,26 @@ ${btn({ type: "submit", cls: "h-11", html: "Save" })}</form>`,
       const line = cn(BTN_BASE, BTN_VARIANT.outline, BTN_SIZE.default);
       return {
         title: d.fresh ? "Your plan is ready" : "Invite friends",
-        desc: "Anyone with this link can see the plan and answer.",
-        inner: `<div class="btn-stack"><a class="${cn(BTN_BASE, BTN_VARIANT.default, BTN_SIZE.default)}" href="https://wa.me/?text=${encodeURIComponent(text + "\n" + url)}" target="_blank" rel="noopener">Send on WhatsApp</a><a class="${line}" href="https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}" target="_blank" rel="noopener">Send on Telegram</a>${btn({ variant: "outline", attrs: `data-act="copy-link" data-id="${p.id}"`, html: `${icon("copy")}Copy link` })}${navigator.share ? btn({ variant: "outline", attrs: `data-act="native-share" data-id="${p.id}"`, html: `${icon("share-2")}More ways to share` }) : ""}</div><p class="link-box">${esc(url)}</p>${PAGE !== "plans" || location.hash.slice(1) !== p.id ? `<a class="more-link" href="${href("/plans")}#${p.id}">See the plan${icon("chevron-right")}</a>` : ""}`,
+        desc: d.fresh ? "Send the link, see the votes, then confirm." : "Anyone with this link can see the plan and answer.",
+        inner: `${d.fresh ? steps(p) : ""}<div class="btn-stack"><a class="${cn(BTN_BASE, BTN_VARIANT.default, BTN_SIZE.default)}" href="https://wa.me/?text=${encodeURIComponent(text + "\n" + url)}" target="_blank" rel="noopener">Send on WhatsApp</a><a class="${line}" href="https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}" target="_blank" rel="noopener">Send on Telegram</a>${btn({ variant: "outline", attrs: `data-act="copy-link" data-id="${p.id}"`, html: `${icon("copy")}Copy link` })}${navigator.share ? btn({ variant: "outline", attrs: `data-act="native-share" data-id="${p.id}"`, html: `${icon("share-2")}More ways to share` }) : ""}</div><p class="link-box">${esc(url)}</p>${PAGE !== "plans" || location.hash.slice(1) !== p.id ? `<a class="more-link" href="${href("/plans")}#${p.id}">See the plan${icon("chevron-right")}</a>` : ""}`,
       };
     },
   };
+
+  const showCount = () => {
+    const n = ACTIVITIES.filter(passes).length;
+    return n ? `Show ${n} ${n === 1 ? "activity" : "activities"}` : "Nothing fits. Try fewer filters";
+  };
+
+  /* times most people mean, so there's less to type */
+  function usualTimes(casual) {
+    const today = +fromInput(ymd(Date.now()));
+    const at = (day, h) => today + day * 864e5 + h * 36e5;
+    const weekday = new Date(today + 8 * 36e5).getUTCDay(); // Singapore's day of the week, 0 = Sunday
+    const next = (d, h) => at(((d - weekday + 7) % 7), h) > Date.now() + 36e5 ? at((d - weekday + 7) % 7, h) : at(((d - weekday + 7) % 7) + 7, h);
+    const list = casual ? [Math.ceil((Date.now() + 30 * 6e4) / 18e5) * 18e5, at(1, 12), at(1, 18)] : [next(5, 19), next(6, 14), next(0, 11)];
+    return [...new Set(list)].sort((a, b) => a - b).map((t) => ({ at: localInput(t), label: `${ymd(t) === ymd(Date.now()) ? "Today" : ymd(t) === ymd(Date.now() + 864e5) ? "Tomorrow" : dateFmt(t, { weekday: "short", day: "numeric", month: "short" })} ${timeFmt(t)}` }));
+  }
 
   /* times when you and a friend are both free, offered when making a plan */
   function sharedTimes(data) {
@@ -869,18 +931,19 @@ ${btn({ type: "submit", cls: "h-11", html: "Save" })}</form>`,
     const addRow = (k, label) => (d.rows[k] < 3 ? `<button type="button" class="more-link" data-act="plan-row" data-id="${k}">${icon("plus")}${label}</button>` : "");
     const rows = (k, make) => Array.from({ length: d.rows[k] }, (_, i) => make(i)).join("");
     const times = sharedTimes(data);
-    const chips = times.length ? `<div class="chips wrap">${times.map((t) => `<button type="button" class="chip" data-act="plan-time" data-id="${t.at}">${icon("sparkles")}${t.label}, with ${esc(t.who)}</button>`).join("")}</div>` : "";
+    const quick = (t, text) => `<button type="button" class="chip" data-act="plan-time" data-id="${t.at}" aria-pressed="false">${text}</button>`;
+    const chips = `<div class="chips wrap" role="group" aria-label="Quick times">${times.map((t) => quick(t, `${icon("sparkles")}${t.label}, with ${esc(t.who)}`)).join("")}${usualTimes(casual).filter((t) => !times.some((x) => x.at === t.at)).map((t) => quick(t, t.label)).join("")}</div>`;
     const activityRow = (i) => `<div class="form-row wide-first"><label class="form-field"><span>${i ? "Or" : casual ? "What are you doing?" : "What would you like to do?"}</span><input name="act${i}" list="act-names" maxlength="120" ${i ? "" : "required "}autocomplete="off" value="${i ? "" : esc(title)}"></label><label class="form-field"><span>Cost ($)</span><input name="cost${i}" type="number" inputmode="decimal" min="0" max="9999" step="0.01" value="${!i && a ? a.price : ""}"></label></div>`;
     const more = (label, inner) => `<details class="note-card more-fields" data-more${d.more ? " open" : ""}><summary>${label}</summary><div class="modal-form">${inner}</div></details>`;
     const note = field("A note", 'name="note" maxlength="500"');
     return `<div class="answers"><label class="pill"><input type="radio" name="planKind" value="group" data-plan-kind${casual ? "" : " checked"}><span>Let friends vote</span></label><label class="pill"><input type="radio" name="planKind" value="casual" data-plan-kind${casual ? " checked" : ""}><span>Join what I’m doing</span></label></div>
 ${casual
       ? `${activityRow(0)}
-<div class="field-group">${field("When", `name="time0" type="datetime-local" required min="${min}" value="${esc(start)}"`)}${chips}</div>
+<div class="field-group"><span class="group-label">When</span>${chips}${field("Or pick a time", `name="time0" type="datetime-local" required min="${min}" value="${esc(start)}"`)}</div>
 <div class="form-row wide-first">${field("Where (optional)", 'name="place0" maxlength="120"')}${areaSelect("area0", a?.area)}</div>
 ${more("How long, or add a note", durationField + note)}`
       : `<div class="field-group">${rows("act", activityRow)}${addRow("act", "Add another activity")}</div>
-<div class="field-group">${rows("time", (i) => field(i ? "Or" : "When could it be?", `name="time${i}" type="datetime-local" min="${min}" ${i ? "" : "required "}value="${i ? "" : esc(start)}"`))}${chips}${addRow("time", "Add another time")}</div>
+<div class="field-group"><span class="group-label">When could it be? Tap a few</span>${chips}${rows("time", (i) => field(i ? "Or" : "Or pick your own", `name="time${i}" type="datetime-local" min="${min}" ${i ? "" : "required "}value="${i ? "" : esc(start)}"`))}${addRow("time", "Add another time")}</div>
 ${more("Meeting place and more", `<div class="field-group">${rows("place", (i) => `<div class="form-row wide-first">${field(i ? "Or" : "Meeting place", `name="place${i}" maxlength="120"`)}${areaSelect(`area${i}`, i ? "" : a?.area)}</div>`)}${addRow("place", "Add another place")}</div>${durationField}${field("Name for the plan", 'name="title" maxlength="120" placeholder="Uses the activity if left empty"')}${note}`)}`}
 <datalist id="act-names">${ACTIVITIES.map((x) => `<option value="${esc(x.name)}"></option>`).join("")}</datalist>`;
   }
@@ -1061,8 +1124,8 @@ ${field("Email address", `name="email" type="email" required autocomplete="email
 ${mode !== "forgot" ? field("Password", `name="password" type="password" required minlength="8" autocomplete="${mode === "signup" ? "new-password" : "current-password"}" ${mode === "signup" ? 'placeholder="At least 8 characters"' : ""}`) : ""}
 ${d.error ? `<p role="alert" class="form-error">${esc(d.error)}</p>` : ""}
 ${d.status ? `<p role="status" class="rounded-lg bg-mint p-4 text-sm leading-relaxed">${esc(d.status)}</p>` : ""}
-${btn({ type: "submit", cls: "h-11", html: `${mode === "signup" ? "Create my account" : mode === "forgot" ? "Send reset link" : "Sign in"}` })}
 ${mode === "signup" ? "" : `<div class="auth-help">${mode === "login" ? btn({ variant: "ghost", size: "sm", attrs: 'data-act="auth-mode" data-id="forgot"', html: "Forgot password?" }) : btn({ variant: "link", size: "sm", attrs: 'data-act="auth-mode" data-id="login"', html: "Back to sign in" })}</div>`}
+<div class="sheet-foot">${btn({ type: "submit", cls: "h-11", html: `${mode === "signup" ? "Create my account" : mode === "forgot" ? "Send reset link" : "Sign in"}` })}</div>
 </form>`;
   }
 
@@ -1129,7 +1192,7 @@ ${field("Username", `name="username" value="${esc(f.username)}" required maxleng
 ${btn({ variant: "outline", to: "/friends", html: `${icon("users")}My friends` })}
 ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
     const submitLabel = { letter: "Send the letter", capsule: "Seal the capsule", moment: "Save memory", plan: "Create and get the link", confirm: "Confirm the plan" }[a] || "Save";
-    return `<form class="modal-form" data-form="main">${body}${d.error ? `<p role="alert" class="form-error">${esc(d.error)}</p>` : ""}${a !== "friends" ? btn({ type: "submit", cls: "h-11", html: submitLabel }) : ""}</form>`;
+    return `<form class="modal-form" data-form="main">${body}${d.error ? `<p role="alert" class="form-error">${esc(d.error)}</p>` : ""}${a !== "friends" ? `<div class="sheet-foot">${btn({ type: "submit", cls: "h-11", html: submitLabel })}</div>` : ""}</form>`;
   }
 
   function dialogFrame(title, description, inner, cls = "max-h-[90dvh] overflow-y-auto ") {
@@ -1138,7 +1201,7 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       `dlg-panel fixed left-[50%] top-[50%] z-50 grid w-full translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 sm:rounded-lg${dlgEntering ? " dlg-enter" : ""}`,
       cls
     )}">
-  <div class="flex flex-col space-y-1.5 text-left"><h2 id="dlg-title" class="${cn("text-lg font-semibold leading-none tracking-tight", title.cls || "")}">${esc(title.text).replace(/ ♡$/, "&nbsp;♡")}</h2><p class="text-sm text-muted-foreground">${esc(description)}</p></div>
+  <div class="flex flex-col text-left"><h2 id="dlg-title" class="${cn("text-lg font-semibold leading-none tracking-tight", title.cls || "")}">${esc(title.text).replace(/ ♡$/, "&nbsp;♡")}</h2><p class="text-sm text-muted-foreground">${esc(description)}</p></div>
   ${inner}
   <button type="button" data-act="close" class="dlg-close absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background cursor-pointer transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none">${icon("x", "h-4 w-4")}<span class="sr-only">Close</span></button>
 </div>`;
@@ -1206,6 +1269,7 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
         else el.value = kept[k];
       });
     host.querySelectorAll('input[name^="act"]').forEach((el) => hideKnownCost(el));
+    showPickedTimes();
     document.body.classList.add("modal-open");
     const panel = host.querySelector(".dlg-panel");
     if (dlgEntering && panel && lastTrigger) {
@@ -1214,7 +1278,8 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
     }
     lastTrigger = null;
     const again = focused && host.querySelector(`[name="${focused}"]`);
-    (again || host.querySelector("input:not([type=hidden]),select,textarea,[role=dialog]"))?.focus({ preventScroll: true });
+    // on opening, focus the sheet and not its first box, so the keyboard doesn't jump up and hide it
+    (again || (dlgEntering && panel) || host.querySelector("input:not([type=hidden]),select,textarea,[role=dialog]"))?.focus({ preventScroll: true });
   }
 
   // has anyone signed in on this device before? decides which side of the sign-in form shows first
@@ -1227,6 +1292,14 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       return false;
     }
   }
+  function showPickedTimes() {
+    const picked = [...document.querySelectorAll('#dialog-root input[name^="time"]')].map((el) => el.value);
+    document.querySelectorAll('#dialog-root [data-act="plan-time"]').forEach((c) => {
+      c.classList.toggle("selected", picked.includes(c.dataset.id));
+      c.setAttribute("aria-pressed", picked.includes(c.dataset.id));
+    });
+  }
+
   /* our own activities already have a price, so only ask for one when it's something else */
   function hideKnownCost(input, typing) {
     const a = ACTIVITIES.find((x) => x.name === input.value.trim());
@@ -1366,9 +1439,12 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
         return renderDialog();
       }
       if (a === "confirm") {
+        ui.celebrate = dlg.target; // plays once, on the redraw that shows it's confirmed
         await settle(dlg.target, "confirmed", KINDS.map(([k]) => o(k)).filter(Boolean));
         closeDialog();
-        return toast("Confirmed. Anyone with the link can see it now ♡");
+        setTimeout(() => (ui.celebrate = null), 1500);
+        window.scrollTo({ top: 0 });
+        return toast("Everyone with the link can see it now ♡");
       }
       if (a === "letter" || a === "capsule") {
         if (!o("friend")) throw Error("Choose a friend first.");
@@ -1583,6 +1659,9 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       case "category":
         filters.category = id;
         return keepFilters();
+      case "filter-off":
+        filters[id] = "";
+        return keepFilters();
       case "clear-filters":
         Object.assign(filters, NO_FILTERS);
         return keepFilters();
@@ -1590,14 +1669,17 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
         dlg.rows[id]++;
         return renderDialog();
       case "plan-time": {
-        const free = () => [...document.querySelectorAll('#dialog-root input[name^="time"]')].find((el) => !el.value || el.value === id);
-        if (!free() && dlg.rows.time < 3 && dlg.kind === "group") {
-          dlg.rows.time++;
-          renderDialog();
+        const boxes = () => [...document.querySelectorAll('#dialog-root input[name^="time"]')];
+        const already = boxes().find((el) => el.value === id);
+        if (already) already.value = ""; // tapping again takes it back
+        else {
+          if (!boxes().some((el) => !el.value) && dlg.rows.time < 3 && dlg.kind === "group") {
+            dlg.rows.time++;
+            renderDialog();
+          }
+          (boxes().find((el) => !el.value) || boxes()[0]).value = id;
         }
-        const box = free() || document.querySelector('#dialog-root input[name="time0"]');
-        box.value = id;
-        return;
+        return showPickedTimes();
       }
       case "plan-cancelled":
         return window.confirm("Cancel this plan? Everyone with the link will see that it’s off.") && settle(id, "cancelled").catch((e) => toast(e.message));
@@ -1739,6 +1821,7 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       ui.freshForms = true;
       return refresh();
     }
+    if (form.dataset.form === "filters") return closeDialog();
     if (form.dataset.form === "prefs") {
       const fd = new FormData(form);
       prefs = { interests: fd.getAll("interests"), budget: fd.get("budget"), area: fd.get("area"), when: fd.get("when"), explore: fd.has("explore") };
@@ -1753,10 +1836,13 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
 
   document.addEventListener("change", (e) => {
     const el = e.target;
-    if (el.dataset.filter) {
-      filters[el.dataset.filter] = el.value;
-      return keepFilters();
+    if (el.form?.dataset.form === "filters") {
+      filters[el.name] = el.value;
+      keepFilters();
+      document.querySelector("#dialog-root .sheet-foot .btn").textContent = showCount();
+      return;
     }
+    if (/^time\d$/.test(el.name)) showPickedTimes();
     if (el.matches("[data-plan-kind]")) {
       dlg.kind = el.value;
       return renderDialog();
@@ -1797,7 +1883,10 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
     if (e.key === "Escape" && dlg) closeDialog();
   });
 
-  window.addEventListener("popstate", () => dlg && !history.state?.popup && closeDialog());
+  window.addEventListener("popstate", () => {
+    if (dlg && !history.state?.popup) closeDialog();
+    if (PAGE === "discover") keepFilters(); // the step under the pop-up has the old address
+  });
   if (history.state?.popup) history.replaceState(null, ""); // page reloaded while a pop-up was open
 
   window.addEventListener("hashchange", () => {

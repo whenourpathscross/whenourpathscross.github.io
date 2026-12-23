@@ -1,3 +1,16 @@
+# Mobile design pass (23 December 2026)
+New file `css/phone.css`, loaded last, plus changes in `js/app.js`.
+- **Text:** 4 sizes (28, 20, 16, 14) instead of 13, and 2 weights instead of 6. Grey text is darker.
+- **Taps:** buttons, tabs and links are at least 44px. Calendar days are narrower on very small phones, because seven have to fit.
+- **Pop-ups** slide up from the bottom, with the main button always in reach. Messages appear at the top so they never cover it.
+- **Home** opens with your next plan if you have one. Each activity shows once.
+- **Discover** shows activities first. Filters moved into their own sheet, and the ones you've picked show as tags you can tap off.
+- **Making a plan:** tap a usual time instead of typing it.
+- **Plan page:** says where the plan has got to and what to do next, in three steps.
+- **Confirming** gets a small animation of the two paths crossing.
+
+---
+
 # After trying it as a phone user (23 December 2026)
 - Back closes a pop-up instead of leaving the page.
 - Discover's filters are kept in the address, so the list and the filters always agree.
