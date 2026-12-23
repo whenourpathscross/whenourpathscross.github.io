@@ -32,4 +32,9 @@ const r = recommend(plan, now);
 assert.equal(r.activity.id, "cheap"); // fewer votes, but nobody is priced out
 assert.equal(r.time.id, "early"); // a tie goes to the earlier time, and past times are skipped
 assert.equal(r.place, null);
+
+// two equally liked places: the one in the activity's area wins, but a clear favourite still beats it
+const spots = (votes) => ({ options: [opt("run", "activity", { area: "North" }), opt("city", "place", { area: "Central" }), opt("yishun", "place", { area: "North" })], replies: votes.map((v) => ({ answer: "going", votes: ["run", ...v] })) });
+assert.equal(recommend(spots([["city", "yishun"]]), now).place.id, "yishun");
+assert.equal(recommend(spots([["city"], ["city"], ["city", "yishun"]]), now).place.id, "city");
 console.log("logic: all checks passed");

@@ -24,19 +24,20 @@
 
   const votesFor = (plan, option) => plan.replies.filter((r) => r.answer !== "no" && r.votes.includes(option.id)).length;
 
-  /* The option of each kind that suits most people. Going over someone's budget costs more than a vote gains. */
+  /* The arrangement that suits most people. Going over someone's budget costs more than a vote gains,
+     and the activity and meeting place are chosen together so they end up in the same area when possible. */
   function recommend(plan, now) {
-    const score = (o) => votesFor(plan, o) - 2 * o.over + 0.5 * o.near;
-    const pick = (kind, tie) =>
-      plan.options
-        .filter((o) => o.kind === kind && (kind !== "time" || new Date(o.starts_at) > now))
-        .sort((a, b) => score(b) - score(a) || tie(a, b))[0] || null;
-    const cost = (o) => (o.cost == null ? Infinity : Number(o.cost));
-    return {
-      activity: pick("activity", (a, b) => (cost(a) === cost(b) ? 0 : cost(a) - cost(b))),
-      time: pick("time", (a, b) => new Date(a.starts_at) - new Date(b.starts_at)),
-      place: pick("place", () => 0),
-    };
+    const score = (o) => (o ? votesFor(plan, o) - 2 * o.over + 0.5 * o.near : 0);
+    const cost = (o) => (o?.cost == null ? Infinity : Number(o.cost));
+    const of = (kind) => plan.options.filter((o) => o.kind === kind);
+    const orNone = (list) => (list.length ? list : [null]);
+    const apart = (a, p) => (a?.area && p?.area && a.area !== p.area ? 1 : 0);
+    const pairs = orNone(of("activity")).flatMap((activity) => orNone(of("place")).map((place) => ({ activity, place, score: score(activity) + score(place) - apart(activity, place) })));
+    const best = pairs.sort((x, y) => y.score - x.score || (cost(x.activity) === cost(y.activity) ? 0 : cost(x.activity) - cost(y.activity)))[0];
+    const time = of("time")
+      .filter((o) => new Date(o.starts_at) > now)
+      .sort((a, b) => score(b) - score(a) || new Date(a.starts_at) - new Date(b.starts_at))[0];
+    return { activity: best.activity, time: time || null, place: best.place };
   }
 
   const api = { rankActivities, votesFor, recommend };

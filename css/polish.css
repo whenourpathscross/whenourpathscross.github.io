@@ -101,8 +101,6 @@
 .modal-form .form-field input,
 .modal-form .form-field select { height: 44px; }
 .modal-form > button[type="submit"] { height: 44px; margin-top: var(--s2); } /* 21 + 13 = 34 above */
-/* the helper links sit 13px under the button; their own 8px padding is pulled back so the card edge stays 34px */
-form[data-form="auth"] > div:last-child { margin: calc(var(--s2) - var(--s3)) 0 calc(-1 * var(--s1)); gap: var(--s3); }
 /* X centred on the title's first line, its icon lined up with the content edge */
 .dlg-panel .dlg-close { top: calc(var(--s4) + 15px - 20px); right: calc(var(--s4) - 12px); }
 
@@ -494,3 +492,12 @@ body { background: color-mix(in oklab, var(--lavender) 35%, var(--background)); 
 .bucket-main { flex: 1; display: flex; align-items: center; gap: var(--s2); min-width: 0; min-height: 44px; font-size: 15px; cursor: pointer; overflow-wrap: anywhere; }
 .bucket.is-done span { color: var(--muted-foreground); text-decoration: line-through; }
 .topbar .bell-dot { top: 9px; right: 10px; }
+
+/* ---------- Sign-in and plan form ---------- */
+.modal-form .tabs { margin: 0; }
+form[data-form="auth"] > .auth-help { display: flex; justify-content: center; margin: calc(var(--s2) - var(--s3)) 0 calc(-1 * var(--s1)); }
+form[data-form="auth"] > button[type="submit"] { margin-top: 0; }
+.form-row.wide-first:has(> [hidden]) { grid-template-columns: 1fr; }
+.more-fields { margin-top: 0; }
+.more-fields > summary { min-height: 46px; font-size: 14px; }
+.more-fields .modal-form { gap: var(--s2); }

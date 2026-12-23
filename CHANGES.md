@@ -1,3 +1,15 @@
+# After trying it as a phone user (23 December 2026)
+- Back closes a pop-up instead of leaving the page.
+- Discover's filters are kept in the address, so the list and the filters always agree.
+- Times are always in Singapore time, with a note for anyone whose device is set elsewhere.
+- The suggested activity and meeting place are chosen together, and it says so when they're in different areas.
+- The sign-in box explains why it appeared and shows "I'm new here" next to "I have an account".
+- Seeing a notification, or opening its plan, clears the dot.
+- No more "Official site" button when there isn't one.
+- Shorter plan form: activity and times first, everything else under "Meeting place and more".
+
+---
+
 # CrossPaths revision (23 December 2026)
 
 The app moved from keeping friendships going to finding things to do together. Same colours, fonts and logo mark, new name.

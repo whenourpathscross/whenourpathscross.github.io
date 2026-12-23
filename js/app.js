@@ -17,7 +17,13 @@
     `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-${name}${cls ? " " + cls : ""}" aria-hidden="true">${window.ICONS[name] || ""}</svg>`;
   const uid = () => "xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx".replace(/x/g, () => (crypto.getRandomValues(new Uint8Array(1))[0] & 15).toString(16));
   const href = (to) => (to === "/" ? ROOT : ROOT + to.replace(/^\//, "") + "/");
-  const timeFmt = (d) => new Date(d).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  // plans happen in Singapore, so times are read and shown in Singapore time on every device
+  const dateFmt = (d, how) => new Date(d).toLocaleDateString([], { ...how, timeZone: "Asia/Singapore" });
+  const timeFmt = (d) => new Date(d).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Singapore" });
+  const ymd = (d) => new Date(d).toLocaleDateString("en-CA", { timeZone: "Asia/Singapore" });
+  const localInput = (d) => `${ymd(d)}T${timeFmt(d)}`; // for date-time boxes
+  const fromInput = (v) => new Date(`${v.length > 10 ? v : v + "T00:00"}+08:00`);
+  const abroad = () => (new Date().getTimezoneOffset() === -480 ? "" : '<p class="quiet-note">Times are in Singapore time.</p>');
 
   /* shadcn/ui Button classes (cva + a small tailwind-merge) */
   const BTN_BASE =
@@ -449,6 +455,12 @@ ${section("Do some good together", "Volunteering and sustainable things to do.",
 
   const NO_FILTERS = { category: "", budget: "", benefit: "", area: "", when: "" };
   const filters = { ...NO_FILTERS, ...Object.fromEntries([...new URLSearchParams(location.search)].filter(([k]) => k in NO_FILTERS)) };
+  // the address remembers the filters, so going back shows the same list
+  function keepFilters() {
+    const q = new URLSearchParams(Object.entries(filters).filter(([, v]) => v !== ""));
+    history.replaceState(history.state, "", location.pathname + (q.size ? "?" + q : ""));
+    render();
+  }
   const passes = (a) =>
     (!filters.category || (filters.category === "sustainable" ? a.sustainable : a.category === filters.category)) &&
     (filters.budget === "" || a.priceAfter <= Number(filters.budget)) &&
@@ -460,7 +472,7 @@ ${section("Do some good together", "Volunteering and sustainable things to do.",
     const list = myPicks().filter(passes);
     const chip = (id, label, ic) => `<button type="button" class="chip${filters.category === id ? " selected" : ""}" data-act="category" data-id="${id}" aria-pressed="${filters.category === id}">${ic ? icon(ic) : ""}${esc(label)}</button>`;
     const pickOne = (name, label, options) =>
-      `<label class="filter"><span>${label}</span><select data-filter="${name}">${options.map(([v, t]) => `<option value="${v}"${filters[name] === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>`;
+      `<label class="filter"><span>${label}</span><select data-filter="${name}" autocomplete="off">${options.map(([v, t]) => `<option value="${v}"${filters[name] === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>`;
     const on = Object.values(filters).some((v) => v !== "");
     return `${pageHeader({ title: "Discover", subtitle: "Look around freely. No account needed." })}
 <div class="chips" role="group" aria-label="Type of activity">${chip("", "All")}${Object.entries(CATEGORIES).map(([id, c]) => chip(id, c.label, c.icon)).join("")}${chip("sustainable", "Sustainable", "leaf")}</div>
@@ -478,7 +490,7 @@ ${list.length ? `<div class="act-list">${list.map(activityCard).join("")}</div>`
   }
 
   /* ---------- plans ---------- */
-  const dayFmt = (d) => new Date(d).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+  const dayFmt = (d) => dateFmt(d, { weekday: "short", day: "numeric", month: "short" });
   const timeLabel = (o) => `${dayFmt(o.starts_at)}, ${timeFmt(o.starts_at)} – ${timeFmt(o.ends_at)}`;
   const optionLabel = (o) => (o.kind === "time" ? timeLabel(o) : o.label);
   const finalOf = (p, kind) => p.options.find((o) => o.kind === kind && p.final.includes(o.id));
@@ -518,7 +530,7 @@ ${list.length ? `<div class="act-list">${list.map(activityCard).join("")}</div>`
       const a = finalOf(p, "activity");
       const link = a && activityById(a.activity_id);
       return `<section class="plan-card is-confirmed"><h2>${icon("check")}It’s happening</h2><ul class="arrangement">${arrangement(Object.fromEntries(KINDS.map(([k]) => [k, finalOf(p, k)])))}</ul>
-<div class="btn-stack">${btn({ attrs: `data-act="calendar" data-id="${p.id}"`, html: `${icon("calendar-plus")}Add to my calendar` })}<a class="${cn(BTN_BASE, BTN_VARIANT.outline, BTN_SIZE.default)}" href="${esc(googleCalendar(p))}" target="_blank" rel="noopener">Open in Google Calendar</a>${link ? `<a class="more-link" href="${esc(officialLink(link))}" target="_blank" rel="noopener">Official site${icon("external-link")}</a>` : ""}</div></section>`;
+<div class="btn-stack">${btn({ attrs: `data-act="calendar" data-id="${p.id}"`, html: `${icon("calendar-plus")}Add to my calendar` })}<a class="${cn(BTN_BASE, BTN_VARIANT.outline, BTN_SIZE.default)}" href="${esc(googleCalendar(p))}" target="_blank" rel="noopener">Open in Google Calendar</a>${link && officialLink(link) ? `<a class="more-link" href="${esc(officialLink(link))}" target="_blank" rel="noopener">Official site${icon("external-link")}</a>` : ""}</div></section>`;
     }
     if (p.kind === "casual") return `<section class="plan-card"><ul class="arrangement">${arrangement(Object.fromEntries(KINDS.map(([k]) => [k, p.options.find((o) => o.kind === k)])))}</ul></section>`;
     const best = recommend(p, Date.now());
@@ -527,6 +539,7 @@ ${list.length ? `<div class="act-list">${list.map(activityCard).join("")}</div>`
       const bits = [`${v} of ${total} ${k === "time" ? "can make it" : "like it"}`];
       if (o.over) bits.push("over budget for some");
       if (o.near) bits.push(`near ${o.near} of you`);
+      if (k === "place" && o.area && best.activity?.area && o.area !== best.activity.area) bits.push(`not in the same area as ${esc(best.activity.label)}`);
       return bits.join(" · ");
     };
     const recommended =
@@ -585,7 +598,7 @@ ${btn({ type: "submit", cls: "h-11", html: me ? "Update my answer" : "Send my an
       : "";
   const durationField = `<label class="form-field"><span>For about</span><select name="hours"><option value="1">1 hour</option><option value="2" selected>2 hours</option><option value="3">3 hours</option><option value="5">Half a day</option></select></label>`;
 
-  const planTitle = (p, by) => `<div class="plan-head"><h1 class="page-title">${esc(p.title)}</h1><p class="page-subtitle">${by}</p>${p.note ? `<p class="plan-note">${esc(p.note)}</p>` : ""}</div>`;
+  const planTitle = (p, by) => `<div class="plan-head"><h1 class="page-title">${esc(p.title)}</h1><p class="page-subtitle">${by}</p>${p.note ? `<p class="plan-note">${esc(p.note)}</p>` : ""}${abroad()}</div>`;
 
   /* what a friend sees, in the app or in their browser */
   function friendView(p) {
@@ -646,31 +659,29 @@ ${done.length ? `<h2 class="sub-heading">Past and cancelled</h2><div class="list
   /* ---------- free time ---------- */
   function freeTime(data) {
     const t = new Date();
-    const days = Array.from({ length: 7 }, (_, n) => new Date(t.getFullYear(), t.getMonth(), t.getDate() + ui.weekOffset * 7 + n));
-    const ymd = (d) => d.toLocaleDateString("en-CA");
+    const days = Array.from({ length: 7 }, (_, n) => new Date(+fromInput(ymd(t)) + (ui.weekOffset * 7 + n) * 864e5));
     const day = days.find((d) => ymd(d) === ui.day) || days[0];
     const allMine = data ? data.slots.filter((s) => s.user_id === "me") : [];
     const allTheirs = data ? data.slots.filter((s) => s.user_id !== "me" && new Date(s.ends_at) > Date.now()) : [];
-    const on = (list, d) => list.filter((s) => new Date(s.starts_at).toDateString() === d.toDateString()).sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
+    const on = (list, d) => list.filter((s) => ymd(s.starts_at) === ymd(d)).sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
     const theirs = on(allTheirs, day);
     const mine = on(allMine, day);
-    const weekLabel = ui.weekOffset === 0 ? "This week" : ui.weekOffset === 1 ? "Next week" : `${days[0].toLocaleDateString([], { day: "numeric", month: "short" })} – ${days[6].toLocaleDateString([], { day: "numeric", month: "short" })}`;
+    const weekLabel = ui.weekOffset === 0 ? "This week" : ui.weekOffset === 1 ? "Next week" : `${dateFmt(days[0], { day: "numeric", month: "short" })} – ${dateFmt(days[6], { day: "numeric", month: "short" })}`;
     const friendName = (id) => data?.friends.find((f) => f.id === id)?.display_name || "A friend";
     const row = (s, name, end) => `<div class="list-row"><div class="list-row-main"><strong>${name}${timeFmt(s.starts_at)} – ${timeFmt(s.ends_at)}</strong><p>${esc(s.location || "Anywhere")}${s.user_id === "me" && !s.visible ? " · Only you can see this" : ""}</p></div>${end}</div>`;
     return `<p class="quiet-note">Optional. Add times you’re free and CrossPaths suggests them when you make a plan.</p>
 <div class="week-nav">${btn({ size: "icon", variant: "ghost", attrs: `data-act="week" data-id="-1" aria-label="Previous week"${ui.weekOffset === 0 ? " disabled" : ""}`, html: icon("chevron-left") })}<strong>${weekLabel}</strong>${btn({ size: "icon", variant: "ghost", attrs: 'data-act="week" data-id="1" aria-label="Next week"', html: icon("chevron-right") })}</div>
-<div class="week-strip">${days.map((d) => `<button type="button" class="week-day${d === day ? " selected" : ""}${ymd(d) === ymd(t) ? " is-today" : ""}" data-act="pick-day" data-id="${ymd(d)}" aria-pressed="${d === day}">${d.toLocaleDateString([], { weekday: "short" })}<strong>${d.getDate()}</strong><span class="day-dots">${on(allMine, d).length ? '<i class="dot-me" role="img" aria-label="You’re free"></i>' : ""}${on(allTheirs, d).length ? '<i class="dot-friend" role="img" aria-label="A friend is free"></i>' : ""}</span></button>`).join("")}</div>
+<div class="week-strip">${days.map((d) => `<button type="button" class="week-day${d === day ? " selected" : ""}${ymd(d) === ymd(t) ? " is-today" : ""}" data-act="pick-day" data-id="${ymd(d)}" aria-pressed="${d === day}">${dateFmt(d, { weekday: "short" })}<strong>${Number(ymd(d).slice(8))}</strong><span class="day-dots">${on(allMine, d).length ? '<i class="dot-me" role="img" aria-label="You’re free"></i>' : ""}${on(allTheirs, d).length ? '<i class="dot-friend" role="img" aria-label="A friend is free"></i>' : ""}</span></button>`).join("")}</div>
 <p class="quiet-note day-legend"><i class="dot-me"></i> You’re free <i class="dot-friend"></i> A friend is free</p>
-<h2 class="sub-heading">${day.toLocaleDateString([], { weekday: "long", day: "numeric", month: "short" })}</h2>
+<h2 class="sub-heading">${dateFmt(day, { weekday: "long", day: "numeric", month: "short" })}</h2>
 <div class="list-stack">${mine.map((s) => row(s, "You · ", btn({ size: "icon", variant: "ghost", attrs: `data-act="slot-delete" data-id="${s.id}" aria-label="Remove free time"`, html: icon("trash-2") }))).join("")}${theirs.map((s) => row(s, `${esc(friendName(s.user_id))} · `, btn({ size: "sm", variant: "outline", attrs: `data-open="plan" data-start="${localInput(s.starts_at)}"`, html: "Plan" }))).join("")}</div>
 ${mine.length || theirs.length ? "" : '<p class="quiet-note">No free time added for this day.</p>'}
 <div class="btn-stack">${btn({ variant: "secondary", attrs: `data-open="availability" data-start="${ymd(day)}"`, html: `${icon("plus")}Add free time` })}</div>
 <div class="note-card is-flat"><strong>Calendar sync <span class="tag">Proposed</span></strong><p>Reading your free time from Google, Outlook or Apple Calendar isn’t built yet. Confirmed plans can already be added to any of them.</p></div>`;
   }
-  const localInput = (iso) => new Date(new Date(iso) - new Date(iso).getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
 
   /* ---------- memories: the Friendship Passport ---------- */
-  const ui = { mailTab: "Inbox", weekOffset: 0, day: "", editReply: false, join: { loaded: false, plan: null, error: "" } };
+  const ui = { fresh: new Set(), mailTab: "Inbox", weekOffset: 0, day: "", editReply: false, join: { loaded: false, plan: null, error: "" } };
 
   function memoriesPage(data) {
     const tab = ["letters", "bucket"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "scrapbook";
@@ -689,7 +700,7 @@ ${mine.length || theirs.length ? "" : '<p class="quiet-note">No free time added 
       ? `<div class="btn-stack">${add}</div><div class="photo-grid">${data.moments
           .map((t) => {
             const by = t.user_id === "me" ? "You" : data.friends.find((f) => f.id === t.user_id)?.display_name || "A friend";
-            return `<article class="polaroid">${t.image ? `<img src="${esc(t.image)}" width="500" height="500" loading="lazy" alt="Photo from ${esc(by)}">` : `<div class="moment-colour mint-bg">${icon(CATEGORIES[t.category]?.icon || "heart")}</div>`}<p class="polaroid-caption">${esc(t.caption)}</p>${t.place ? `<p class="polaroid-place">${icon("map-pin")}${esc(t.place)}</p>` : ""}<div class="polaroid-meta"><span>${esc(by)} · ${new Date(t.created_at).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}</span>${t.user_id === "me" ? `<button type="button" class="tiny-btn" data-act="moment-delete" data-id="${t.id}" aria-label="Delete this memory">${icon("trash-2")}</button>` : ""}</div></article>`;
+            return `<article class="polaroid">${t.image ? `<img src="${esc(t.image)}" width="500" height="500" loading="lazy" alt="Photo from ${esc(by)}">` : `<div class="moment-colour mint-bg">${icon(CATEGORIES[t.category]?.icon || "heart")}</div>`}<p class="polaroid-caption">${esc(t.caption)}</p>${t.place ? `<p class="polaroid-place">${icon("map-pin")}${esc(t.place)}</p>` : ""}<div class="polaroid-meta"><span>${esc(by)} · ${dateFmt(t.created_at, { day: "numeric", month: "short", year: "numeric" })}</span>${t.user_id === "me" ? `<button type="button" class="tiny-btn" data-act="moment-delete" data-id="${t.id}" aria-label="Delete this memory">${icon("trash-2")}</button>` : ""}</div></article>`;
           })
           .join("")}</div>`
       : emptyState({ title: "Your first page is blank", text: "After you’ve done something together, keep a photo or a line about it here.", action: add })}
@@ -701,7 +712,7 @@ ${ideas.length ? section("More like what you’ve enjoyed", "", cardRow(ideas)) 
     const list = data.letters.filter((l) => (box === "Sent" ? l.sender_id === "me" : l.recipient_id === "me" && (box !== "Saved" || l.saved)));
     const isCapsule = (l) => new Date(l.delivered_at) - new Date(l.created_at) > 6e4;
     const state = (l) => {
-      const due = new Date(l.delivered_at).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+      const due = dateFmt(l.delivered_at, { day: "numeric", month: "short", year: "numeric" });
       if (new Date(l.delivered_at) > Date.now()) return `Opens ${due}`;
       return l.opened_at ? "Opened" : "Sealed";
     };
@@ -767,12 +778,30 @@ ${btn({ variant: "ghost", size: "icon", attrs: `title="Block friend" data-act="f
 
   function notificationsPage(data) {
     const header = pageHeader({ title: "Notifications", subtitle: "Answers to your plans, letters and friend requests." });
+    if (db.user && !social.ready) return header + loading;
     if (!data?.notifications.length) return header + emptyState({ title: "All quiet", text: "Nothing to catch up on." });
     return `${header}<div class="list-stack">${data.notifications
-      .map(
-        (t) => `<div class="list-row">${icon("heart", "text-primary")}<div class="list-row-main"><strong>${t.to ? `<a href="${href("/" + t.to)}${t.hash ? "#" + esc(t.hash) : ""}">${esc(t.body)}</a>` : esc(t.body)}</strong><p>${new Date(t.created_at).toLocaleString()}</p></div>${!t.read_at ? btn({ size: "sm", variant: "ghost", attrs: `data-act="notif-read" data-id="${t.id}"`, html: "Mark read" }) : ""}</div>`
-      )
+      .map((t) => {
+        const inside = `<div class="list-row-main"><strong>${esc(t.body)}</strong><p>${dayFmt(t.created_at)}, ${timeFmt(t.created_at)}</p></div>${!t.read_at || ui.fresh.has(t.id) ? '<span class="tag">New</span>' : ""}`;
+        return t.to ? `<a class="list-row plan-row" href="${href("/" + t.to)}${t.hash ? "#" + esc(t.hash) : ""}">${inside}${icon("chevron-right")}</a>` : `<div class="list-row plan-row">${inside}</div>`;
+      })
       .join("")}</div>`;
+  }
+
+  /* opening the list, or the plan a notification is about, clears the dot. "New" stays until you leave */
+  function markSeen(data) {
+    if (!data || !social.ready) return;
+    const plan = PAGE === "plans" && location.hash.slice(1);
+    const seen = data.notifications.filter((n) => !n.read_at && (PAGE === "notifications" || (plan && n.hash === plan)));
+    if (!seen.length) return;
+    seen.forEach((n) => {
+      ui.fresh.add(n.id);
+      const own = (db.notifications || []).find((x) => x.id === n.id);
+      if (own) own.read_at = new Date().toISOString();
+    });
+    db.readNotifs = [...(db.readNotifs || []), ...seen.map((n) => n.id)].slice(-300);
+    save();
+    setTimeout(render);
   }
 
   const PAGES = { home: homePage, discover: discoverPage, plans: plansPage, memories: memoriesPage, friends: friendsPage, notifications: notificationsPage, join: joinPage };
@@ -816,7 +845,7 @@ ${btn({ type: "submit", cls: "h-11", html: "Save" })}</form>`,
       return {
         title: d.fresh ? "Your plan is ready" : "Invite friends",
         desc: "Anyone with this link can see the plan and answer.",
-        inner: `<div class="btn-stack"><a class="${cn(BTN_BASE, BTN_VARIANT.default, BTN_SIZE.default)}" href="https://wa.me/?text=${encodeURIComponent(text + "\n" + url)}" target="_blank" rel="noopener">Send on WhatsApp</a><a class="${line}" href="https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}" target="_blank" rel="noopener">Send on Telegram</a>${btn({ variant: "outline", attrs: `data-act="copy-link" data-id="${p.id}"`, html: `${icon("copy")}Copy link` })}${navigator.share ? btn({ variant: "outline", attrs: `data-act="native-share" data-id="${p.id}"`, html: `${icon("share-2")}More ways to share` }) : ""}</div><p class="link-box">${esc(url)}</p>${PAGE !== "plans" || location.hash.slice(1) !== p.id ? `<a class="more-link" href="${href("/plans")}#${p.id}" data-act="close-go">See the plan${icon("chevron-right")}</a>` : ""}`,
+        inner: `<div class="btn-stack"><a class="${cn(BTN_BASE, BTN_VARIANT.default, BTN_SIZE.default)}" href="https://wa.me/?text=${encodeURIComponent(text + "\n" + url)}" target="_blank" rel="noopener">Send on WhatsApp</a><a class="${line}" href="https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}" target="_blank" rel="noopener">Send on Telegram</a>${btn({ variant: "outline", attrs: `data-act="copy-link" data-id="${p.id}"`, html: `${icon("copy")}Copy link` })}${navigator.share ? btn({ variant: "outline", attrs: `data-act="native-share" data-id="${p.id}"`, html: `${icon("share-2")}More ways to share` }) : ""}</div><p class="link-box">${esc(url)}</p>${PAGE !== "plans" || location.hash.slice(1) !== p.id ? `<a class="more-link" href="${href("/plans")}#${p.id}">See the plan${icon("chevron-right")}</a>` : ""}`,
       };
     },
   };
@@ -841,17 +870,18 @@ ${btn({ type: "submit", cls: "h-11", html: "Save" })}</form>`,
     const rows = (k, make) => Array.from({ length: d.rows[k] }, (_, i) => make(i)).join("");
     const times = sharedTimes(data);
     const chips = times.length ? `<div class="chips wrap">${times.map((t) => `<button type="button" class="chip" data-act="plan-time" data-id="${t.at}">${icon("sparkles")}${t.label}, with ${esc(t.who)}</button>`).join("")}</div>` : "";
-    const activityRow = (i) => `<div class="form-row wide-first"><label class="form-field"><span>${i ? "Or" : "Activity"}</span><input name="act${i}" list="act-names" maxlength="120" ${i ? "" : "required "}autocomplete="off" value="${i ? "" : esc(title)}"></label><label class="form-field"><span>Cost ($)</span><input name="cost${i}" type="number" inputmode="decimal" min="0" max="9999" step="0.01" value="${!i && a ? a.price : ""}"></label></div>`;
+    const activityRow = (i) => `<div class="form-row wide-first"><label class="form-field"><span>${i ? "Or" : casual ? "What are you doing?" : "What would you like to do?"}</span><input name="act${i}" list="act-names" maxlength="120" ${i ? "" : "required "}autocomplete="off" value="${i ? "" : esc(title)}"></label><label class="form-field"><span>Cost ($)</span><input name="cost${i}" type="number" inputmode="decimal" min="0" max="9999" step="0.01" value="${!i && a ? a.price : ""}"></label></div>`;
+    const more = (label, inner) => `<details class="note-card more-fields" data-more${d.more ? " open" : ""}><summary>${label}</summary><div class="modal-form">${inner}</div></details>`;
+    const note = field("A note", 'name="note" maxlength="500"');
     return `<div class="answers"><label class="pill"><input type="radio" name="planKind" value="group" data-plan-kind${casual ? "" : " checked"}><span>Let friends vote</span></label><label class="pill"><input type="radio" name="planKind" value="casual" data-plan-kind${casual ? " checked" : ""}><span>Join what I’m doing</span></label></div>
 ${casual
       ? `${activityRow(0)}
-<div class="field-group">${field("When", `name="time0" type="datetime-local" required min="${min}" value="${esc(start)}"`)}${chips}</div>${durationField}
-<div class="form-row wide-first">${field("Where (optional)", 'name="place0" maxlength="120"')}${areaSelect("area0", a?.area)}</div>`
-      : `${field("What’s the plan?", `name="title" required maxlength="120" placeholder="Saturday together" value="${esc(title)}"`)}
-<div class="field-group">${rows("act", activityRow)}${addRow("act", "Add another activity")}</div>
-<div class="field-group">${rows("time", (i) => field(i ? "Or" : "Times to choose from", `name="time${i}" type="datetime-local" min="${min}" ${i ? "" : "required "}value="${i ? "" : esc(start)}"`))}${chips}${addRow("time", "Add another time")}</div>${durationField}
-<div class="field-group">${rows("place", (i) => `<div class="form-row wide-first">${field(i ? "Or" : "Meeting place (optional)", `name="place${i}" maxlength="120"`)}${areaSelect(`area${i}`, i ? "" : a?.area)}</div>`)}${addRow("place", "Add another place")}</div>`}
-${field("A note (optional)", 'name="note" maxlength="500"')}
+<div class="field-group">${field("When", `name="time0" type="datetime-local" required min="${min}" value="${esc(start)}"`)}${chips}</div>
+<div class="form-row wide-first">${field("Where (optional)", 'name="place0" maxlength="120"')}${areaSelect("area0", a?.area)}</div>
+${more("How long, or add a note", durationField + note)}`
+      : `<div class="field-group">${rows("act", activityRow)}${addRow("act", "Add another activity")}</div>
+<div class="field-group">${rows("time", (i) => field(i ? "Or" : "When could it be?", `name="time${i}" type="datetime-local" min="${min}" ${i ? "" : "required "}value="${i ? "" : esc(start)}"`))}${chips}${addRow("time", "Add another time")}</div>
+${more("Meeting place and more", `<div class="field-group">${rows("place", (i) => `<div class="form-row wide-first">${field(i ? "Or" : "Meeting place", `name="place${i}" maxlength="120"`)}${areaSelect(`area${i}`, i ? "" : a?.area)}</div>`)}${addRow("place", "Add another place")}</div>${durationField}${field("Name for the plan", 'name="title" maxlength="120" placeholder="Uses the activity if left empty"')}${note}`)}`}
 <datalist id="act-names">${ACTIVITIES.map((x) => `<option value="${esc(x.name)}"></option>`).join("")}</datalist>`;
   }
 
@@ -864,7 +894,7 @@ ${field("A note (optional)", 'name="note" maxlength="500"')}
         out.push({ kind: "activity", label, cost: o(`cost${i}`) === "" ? null : Number(o(`cost${i}`)), area: a?.area || null, activity_id: a?.id || null });
       }
       if (o(`time${i}`)) {
-        const s = new Date(o(`time${i}`));
+        const s = fromInput(o(`time${i}`));
         if (!(s > Date.now())) throw Error("Choose times that are still to come.");
         out.push({ kind: "time", starts_at: s.toISOString(), ends_at: new Date(+s + hours * 36e5).toISOString() });
       }
@@ -968,7 +998,7 @@ ${field("A note (optional)", 'name="note" maxlength="500"')}
     try {
       const args = { p_token: p.token, p_key: guestDetails().key, p_name: me.name, p_kind: kind };
       if (kind === "time") {
-        const s = new Date(fd.get("start"));
+        const s = fromInput(String(fd.get("start")));
         if (!(s > Date.now())) throw Error("Choose a time that’s still to come.");
         Object.assign(args, { p_starts: s.toISOString(), p_ends: new Date(+s + Number(fd.get("hours")) * 36e5).toISOString() });
       } else {
@@ -999,7 +1029,7 @@ ${field("A note (optional)", 'name="note" maxlength="500"')}
 
   /* ---------- dialogs ---------- */
   const TITLES = {
-    auth: ["Welcome to CrossPaths", "Sign in to make plans and keep memories."],
+    auth: ["Welcome to CrossPaths", "Make plans and keep memories."],
     availability: ["Add free time", "Friends see it only if you share it."],
     letter: ["Write a letter", "It arrives in their Memories straight away."],
     capsule: ["Seal a time capsule", "It stays hidden from them until the day you choose."],
@@ -1009,6 +1039,12 @@ ${field("A note (optional)", 'name="note" maxlength="500"')}
     plan: ["Make a plan", "You’ll get a link to send to your friends."],
     confirm: ["Confirm the plan", "Your friends will see this on the same link."],
   };
+  // shown instead when someone was in the middle of something
+  const WHY_ACCOUNT = {
+    plan: ["Invite your friends", "You need a free account to send an invitation. The friends you invite don’t."],
+    bucket: ["Save this for later", "You need a free account to keep a bucket list."],
+    availability: ["Add your free time", "You need a free account so CrossPaths can remember it."],
+  };
   const field = (label, attrs) => `<label class="form-field"><span>${label}</span><input ${attrs}></label>`;
   const STATIONERY = ["pink", "lavender", "cream", "blue", "mint", "night"];
   const paper = (s) => (STATIONERY.includes(s) ? s : "pink");
@@ -1017,18 +1053,16 @@ ${field("A note (optional)", 'name="note" maxlength="500"')}
 
   function authForm(d) {
     const mode = d.mode || "login";
+    const side = (id, label) => `<button type="button" class="tab${mode === id ? " selected" : ""}" data-act="auth-mode" data-id="${id}" aria-pressed="${mode === id}">${label}</button>`;
     return `<form class="modal-form" data-form="auth">
+${mode === "forgot" ? "" : `<div class="tabs">${side("signup", "I’m new here")}${side("login", "I have an account")}</div>`}
 ${mode === "signup" ? field("Your name", 'name="name" required maxlength="60" placeholder="What should your friends call you?"') : ""}
 ${field("Email address", `name="email" type="email" required autocomplete="email" placeholder="you@example.com" value="${esc(d.email || "")}"`)}
-${mode !== "forgot" ? field("Password", `name="password" type="password" required minlength="8" autocomplete="${mode === "signup" ? "new-password" : "current-password"}" placeholder="At least 8 characters"`) : ""}
+${mode !== "forgot" ? field("Password", `name="password" type="password" required minlength="8" autocomplete="${mode === "signup" ? "new-password" : "current-password"}" ${mode === "signup" ? 'placeholder="At least 8 characters"' : ""}`) : ""}
 ${d.error ? `<p role="alert" class="form-error">${esc(d.error)}</p>` : ""}
 ${d.status ? `<p role="status" class="rounded-lg bg-mint p-4 text-sm leading-relaxed">${esc(d.status)}</p>` : ""}
 ${btn({ type: "submit", cls: "h-11", html: `${mode === "signup" ? "Create my account" : mode === "forgot" ? "Send reset link" : "Sign in"}` })}
-<div class="flex flex-wrap items-center justify-center gap-1 text-xs text-muted-foreground">${
-      mode === "login"
-        ? `${btn({ variant: "link", size: "sm", attrs: 'data-act="auth-mode" data-id="signup"', html: "Sign up" })}${btn({ variant: "ghost", size: "sm", attrs: 'data-act="auth-mode" data-id="forgot"', html: "Forgot password?" })}`
-        : btn({ variant: "link", size: "sm", attrs: 'data-act="auth-mode" data-id="login"', html: "Back to sign in" })
-    }</div>
+${mode === "signup" ? "" : `<div class="auth-help">${mode === "login" ? btn({ variant: "ghost", size: "sm", attrs: 'data-act="auth-mode" data-id="forgot"', html: "Forgot password?" }) : btn({ variant: "link", size: "sm", attrs: 'data-act="auth-mode" data-id="login"', html: "Back to sign in" })}</div>`}
 </form>`;
   }
 
@@ -1039,7 +1073,7 @@ ${btn({ type: "submit", cls: "h-11", html: `${mode === "signup" ? "Create my acc
     const friendSelect = `<label class="form-field"><span>For</span><select name="friend" required><option value="">Choose a friend</option>${friends
       .map((e) => `<option value="${e.id}"${d.target === e.id ? " selected" : ""}>${esc(e.display_name)}</option>`)
       .join("")}</select>${!friends.length ? '<small class="font-normal text-muted-foreground">Letters need a friend on CrossPaths. Add one from your profile first.</small>' : ""}</label>`;
-    const tomorrow = new Date(Date.now() + 864e5).toLocaleDateString("en-CA");
+    const tomorrow = ymd(Date.now() + 864e5);
     let body = "";
     if (a === "plan") body = planForm(d, data);
     if (a === "confirm") {
@@ -1052,11 +1086,11 @@ ${btn({ type: "submit", cls: "h-11", html: `${mode === "signup" ? "Create my acc
       }).join("") + '<p class="text-xs text-muted-foreground">Already set to what suits the group best.</p>';
     }
     if (a === "availability")
-      body = `${field("Day", `name="date" type="date" required min="${new Date().toLocaleDateString("en-CA")}" value="${d.start || tomorrow}"`)}
+      body = `${field("Day", `name="date" type="date" required min="${ymd(Date.now())}" value="${d.start || tomorrow}"`)}
 <div class="form-row">${field("From", 'name="start" type="time" required value="15:00"')}${field("Until", 'name="end" type="time" required value="16:00"')}</div>
 ${field("Around… (optional)", 'name="location" maxlength="120" placeholder="Campus, a café, your neighbourhood"')}
 <label class="flex items-center gap-2 text-xs"><input name="visible" type="checkbox" checked>Share this time with accepted friends</label>
-<p class="text-xs text-muted-foreground">${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)} · One-time availability</p>`;
+<p class="text-xs text-muted-foreground">Singapore time · just this once</p>`;
     if (a === "letter" || a === "capsule")
       body = `${friendSelect}
 ${field("A little title", 'name="title" maxlength="120" placeholder="Just thinking of you"')}
@@ -1126,6 +1160,8 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       host.innerHTML = "";
     }
     dlgEntering = !!dlg && !host.firstElementChild;
+    // a pop-up gets its own step in the history, so Back closes it instead of leaving the page
+    if (dlgEntering && !history.state?.popup) history.pushState({ popup: true }, "");
     if (!dlg) {
       host.innerHTML = "";
       host.dataset.key = "";
@@ -1149,7 +1185,7 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       html = dialogFrame({ text: o.title, cls: "font-display text-2xl" }, o.desc, o.inner);
     } else {
       const showAuth = dlg.action === "auth" || !db.user;
-      const [title, desc] = showAuth ? TITLES.auth : TITLES[dlg.action];
+      const [title, desc] = showAuth ? WHY_ACCOUNT[dlg.why || dlg.action] || TITLES.auth : TITLES[dlg.action];
       html = dialogFrame({ text: title, cls: "font-display text-2xl" }, desc, showAuth ? authForm(dlg) : mainForm(dlg, data));
     }
     const focused = document.activeElement?.name;
@@ -1169,6 +1205,7 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
         if (isTick(el)) el.checked = kept[k];
         else el.value = kept[k];
       });
+    host.querySelectorAll('input[name^="act"]').forEach((el) => hideKnownCost(el));
     document.body.classList.add("modal-open");
     const panel = host.querySelector(".dlg-panel");
     if (dlgEntering && panel && lastTrigger) {
@@ -1180,11 +1217,32 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
     (again || host.querySelector("input:not([type=hidden]),select,textarea,[role=dialog]"))?.focus({ preventScroll: true });
   }
 
+  // has anyone signed in on this device before? decides which side of the sign-in form shows first
+  const KNOWN_KEY = "crosspaths-known";
+  function knownHere(yes) {
+    try {
+      if (yes) localStorage.setItem(KNOWN_KEY, "1");
+      return !!localStorage.getItem(KNOWN_KEY);
+    } catch (e) {
+      return false;
+    }
+  }
+  /* our own activities already have a price, so only ask for one when it's something else */
+  function hideKnownCost(input, typing) {
+    const a = ACTIVITIES.find((x) => x.name === input.value.trim());
+    const cost = input.form["cost" + input.name.slice(3)];
+    const box = cost.closest(".form-field");
+    if (a) cost.value = a.price;
+    else if (typing && box.hidden) cost.value = "";
+    box.hidden = !!a;
+  }
+
   function openDialog(action, target = "", start = "", kind = "group") {
-    dlg = { action, target, start, kind, rows: { act: 1, time: 2, place: 1 }, mode: "login", error: "", status: "", stationery: "pink", results: [] };
+    dlg = { action, target, start, kind, rows: { act: 1, time: 2, place: 1 }, mode: action === "auth" || knownHere() ? "login" : "signup", error: "", status: "", stationery: "pink", results: [] };
     renderDialog();
   }
   function closeDialog() {
+    if (dlg && history.state?.popup) history.back();
     dlg = null;
     const host = document.getElementById("dialog-root");
     if (!host.firstElementChild || reduceMotion()) return renderDialog();
@@ -1244,6 +1302,7 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       });
     lastDrawn = before;
     ui.freshForms = false;
+    markSeen(data);
   }
   let lastDrawn = "";
   const refresh = () => {
@@ -1290,8 +1349,8 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
         return renderDialog();
       }
       if (a === "availability") {
-        const s = new Date(`${o("date")}T${o("start")}`);
-        const e = new Date(`${o("date")}T${o("end")}`);
+        const s = fromInput(`${o("date")}T${o("start")}`);
+        const e = fromInput(`${o("date")}T${o("end")}`);
         if (e <= s || s.getTime() <= Date.now()) throw Error("Choose an upcoming period with an end after its start.");
         const { error } = await sb.from("slots").insert({ starts_at: s.toISOString(), ends_at: e.toISOString(), location: o("location").slice(0, 120), visible: fd.get("visible") === "on" });
         if (error) throw error;
@@ -1300,7 +1359,7 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       if (a === "plan") {
         const casual = dlg.kind === "casual";
         const options = planOptions(o, Number(o("hours")), casual ? 1 : 3);
-        const plan = await rpc("create_plan", { p_title: casual ? o("act0").trim() : o("title").trim(), p_note: o("note"), p_kind: dlg.kind, p_options: options });
+        const plan = await rpc("create_plan", { p_title: (o("title").trim() || options.filter((x) => x.kind === "activity").map((x) => x.label).join(" or ")).slice(0, 120), p_note: o("note"), p_kind: dlg.kind, p_options: options });
         social.plans = [plan, ...social.plans];
         dlg = { action: "share", target: plan.id, fresh: true };
         render();
@@ -1319,7 +1378,7 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
           body: o("body"),
           stationery: paper(dlg.stationery),
           open_when: o("open_when").slice(0, 120) || null,
-          delivered_at: o("delivery") ? new Date(o("delivery") + "T00:00").toISOString() : new Date().toISOString(),
+          delivered_at: o("delivery") ? fromInput(o("delivery")).toISOString() : new Date().toISOString(),
         });
         if (error) throw error;
         await loadSocial();
@@ -1405,10 +1464,13 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       }
       await loadEverything(authUser);
       // carry on with whatever they were doing when we asked them to sign in
+      knownHere(true);
+      const next = dlg.next;
       if (dlg.action === "auth") closeDialog();
       else renderDialog();
+      next?.();
       render();
-      toast(mode === "signup" ? "Welcome to CrossPaths ♡" : "Welcome back ♡");
+      if (!dlg) toast(mode === "signup" ? "Welcome to CrossPaths ♡" : "Welcome back ♡"); // it would cover the form's button
     } catch (err) {
       if (!dlg) return;
       dlg.error = authErrorText(err);
@@ -1446,6 +1508,7 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       }
       return;
     }
+    knownHere(true);
     const c = readCache();
     const sameUser = c?.uid === authUser.id && c.data?.user;
     if (!sameUser) db = {};
@@ -1519,10 +1582,10 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
         return socialChange(() => sb.from("slots").delete().eq("id", id), "Free time removed");
       case "category":
         filters.category = id;
-        return render();
+        return keepFilters();
       case "clear-filters":
         Object.assign(filters, NO_FILTERS);
-        return render();
+        return keepFilters();
       case "plan-row":
         dlg.rows[id]++;
         return renderDialog();
@@ -1564,11 +1627,13 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
         Object.assign(document.createElement("a"), { href: url, download: "crosspaths.ics" }).click();
         return setTimeout(() => URL.revokeObjectURL(url), 10000);
       }
-      case "close-go":
-        return closeDialog();
       case "bucket-save": {
-        if (!db.user) return openDialog("auth");
-        db.bucket = [...(db.bucket || []), { id: uid(), text: activityById(id).name, activityId: id }];
+        if (!db.user) {
+          openDialog("auth");
+          Object.assign(dlg, { why: "bucket", mode: knownHere() ? "login" : "signup", next: () => act("bucket-save", id) });
+          return renderDialog();
+        }
+        if (!(db.bucket || []).some((b) => b.activityId === id)) db.bucket = [...(db.bucket || []), { id: uid(), text: activityById(id).name, activityId: id }];
         if (!save()) return;
         renderDialog();
         return toast("On your bucket list");
@@ -1620,16 +1685,19 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       case "moment-delete":
         if (!window.confirm("Delete this memory for everyone?")) return;
         return socialChange(() => sb.from("moments").delete().eq("id", id), "Memory deleted");
-      case "notif-read":
-        const local = (db.notifications || []).find((n) => n.id === id);
-        if (local) local.read_at = new Date().toISOString();
-        else db.readNotifs = [...(db.readNotifs || []), id].slice(-300);
-        return refresh();
     }
   }
 
   /* ---------- events ---------- */
   document.addEventListener("click", (e) => {
+    // a link inside a pop-up takes the pop-up's place in the history
+    const link = e.target.closest("#dialog-root a[href]");
+    if (link && !link.target) {
+      e.preventDefault();
+      dlg = null;
+      renderDialog();
+      return location.replace(link.href);
+    }
     const opener = e.target.closest("[data-open]");
     if (opener) {
       e.preventDefault();
@@ -1687,7 +1755,7 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
     const el = e.target;
     if (el.dataset.filter) {
       filters[el.dataset.filter] = el.value;
-      return render();
+      return keepFilters();
     }
     if (el.matches("[data-plan-kind]")) {
       dlg.kind = el.value;
@@ -1697,11 +1765,6 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       const time = el.value === "time";
       el.form.querySelector('[data-for="time"]').hidden = !time;
       el.form.querySelector('[data-for="label"]').hidden = time;
-    }
-    // choosing one of our activities fills in its price
-    if (/^act\d$/.test(el.name)) {
-      const a = ACTIVITIES.find((x) => x.name === el.value.trim());
-      if (a) el.form["cost" + el.name.slice(3)].value = a.price;
     }
     // "can't make it" needs nothing else
     if (el.name === "answer") {
@@ -1719,6 +1782,7 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       const pos = Math.max(0, at - (before - e.target.value.length));
       e.target.setSelectionRange(pos, pos);
     }
+    if (/^act\d$/.test(e.target.name)) hideKnownCost(e.target, true);
     if (e.target.dataset.preview === "letter") {
       const p = document.getElementById("letter-preview");
       p.textContent = e.target.value;
@@ -1726,9 +1790,15 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
     }
   });
 
+  // remember whether the extra plan fields are open when the pop-up redraws
+  document.addEventListener("toggle", (e) => dlg && e.target.matches?.("[data-more]") && (dlg.more = e.target.open), true);
+
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && dlg) closeDialog();
   });
+
+  window.addEventListener("popstate", () => dlg && !history.state?.popup && closeDialog());
+  if (history.state?.popup) history.replaceState(null, ""); // page reloaded while a pop-up was open
 
   window.addEventListener("hashchange", () => {
     ui.editReply = false;
