@@ -1,3 +1,24 @@
+# CrossPaths revision (23 December 2026)
+
+The app moved from keeping friendships going to finding things to do together. Same colours, fonts and logo mark, new name.
+
+## New
+- **Four tabs:** Home, Discover, Plans, Memories. Phone view at every screen size.
+- **Discover:** browse without an account. Filter by price, benefits, area, day, type and sustainability. Costs show the normal price, the benefit and what you'd pay.
+- **Plans:** offer activities, times and places, send one link by WhatsApp or Telegram, and friends vote in their browser with no account. CrossPaths suggests what suits the group from votes, budgets and areas. The host confirms, and everyone can add it to a calendar.
+- **Join what I'm doing:** one-tap invitations to lunch, studying, exercising or errands.
+- **Friendship Passport:** scrapbook with places, letters, time capsules and a bucket list in one tab.
+- Times use the 24-hour clock.
+
+## Removed
+- Chats, CrossPlay, Our Little World, the separate Mailbox, Moments and Availability pages, and one-to-one catch-up invites. Old chats and invites stay in the database.
+- The Google sign-in button and the in-app notifications switch, because neither did anything.
+
+## Fixed
+- On phones, every third photo in the scrapbook was hidden.
+
+---
+
 # Design pass: what changed
 
 Files touched: `js/app.js`, new `css/polish.css`, every page's `index.html` and `404.html` (one extra stylesheet line), `README.md`.
