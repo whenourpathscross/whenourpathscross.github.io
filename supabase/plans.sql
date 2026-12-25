@@ -22,6 +22,8 @@ create table public.plan_options (
   starts_at timestamptz,
   ends_at timestamptz,
   cost numeric(8,2) check (cost >= 0),
+  benefit text check (char_length(benefit) <= 40),              -- which benefit lowers the price, if any
+  cost_after numeric(8,2) check (cost_after between 0 and cost), -- the price for someone who has it
   area text check (area in ('Central', 'North', 'North-East', 'East', 'West')),
   activity_id text check (char_length(activity_id) <= 60),
   suggested_by text check (char_length(suggested_by) <= 60),
@@ -41,6 +43,7 @@ create table public.plan_replies (
   answer text not null check (answer in ('going', 'maybe', 'no')),
   votes uuid[] not null default '{}',
   budget numeric(8,2) check (budget >= 0),
+  benefits text[] not null default '{}' check (char_length(array_to_string(benefits, ',')) <= 200),
   area text check (area in ('Central', 'North', 'North-East', 'East', 'West')),
   updated_at timestamptz not null default now(),
   check (user_id is not null or guest_key is not null)
@@ -63,7 +66,13 @@ language sql stable security definer set search_path = '' as $$
   order by r.user_id nulls last limit 1
 $$;
 
--- everything a page may show. Budgets never leave the database next to a name, only as counts per option.
+-- what one person would pay for one option: the lower price only if they said they have the benefit
+create function private.pays(p_cost numeric, p_after numeric, p_benefit text, p_has text[]) returns numeric
+language sql immutable set search_path = '' as $$
+  select case when p_benefit = any (p_has) then coalesce(p_after, p_cost) else p_cost end
+$$;
+
+-- everything a page may show. Budgets and benefits never leave the database next to a name, only as totals per option.
 create function private.plan_json(p_plan uuid, p_key uuid) returns jsonb
 language sql stable security definer set search_path = '' as $$
   select jsonb_build_object(
@@ -73,7 +82,10 @@ language sql stable security definer set search_path = '' as $$
       select jsonb_agg(jsonb_build_object(
         'id', o.id, 'kind', o.kind, 'label', o.label, 'starts_at', o.starts_at, 'ends_at', o.ends_at,
         'cost', o.cost, 'area', o.area, 'activity_id', o.activity_id, 'suggested_by', o.suggested_by,
-        'over', (select count(*) from public.plan_replies r where r.plan_id = p.id and r.answer <> 'no' and r.budget < o.cost),
+        'benefit', o.benefit,
+        'over', (select count(*) from public.plan_replies r where r.plan_id = p.id and r.answer <> 'no' and r.budget < private.pays(o.cost, o.cost_after, o.benefit, r.benefits)),
+        -- the average for the friends coming, to break ties. The host isn't asked, so they don't count
+        'pays', (select round(avg(private.pays(o.cost, o.cost_after, o.benefit, r.benefits)), 2) from public.plan_replies r where r.plan_id = p.id and r.answer <> 'no' and r.user_id is distinct from p.owner_id),
         'near', (select count(*) from public.plan_replies r where r.plan_id = p.id and r.answer <> 'no' and r.area = o.area)
       ) order by o.starts_at nulls first, o.pos) from public.plan_options o where o.plan_id = p.id), '[]'),
     'replies', coalesce((
@@ -81,7 +93,7 @@ language sql stable security definer set search_path = '' as $$
         'id', r.id, 'name', r.name, 'answer', r.answer, 'votes', r.votes, 'updated_at', r.updated_at,
         'host', r.user_id is not distinct from p.owner_id, 'me', r.id is not distinct from private.my_reply(p.id, p_key)
       ) order by r.updated_at) from public.plan_replies r where r.plan_id = p.id), '[]'),
-    'mine', (select jsonb_build_object('budget', r.budget, 'area', r.area) from public.plan_replies r where r.id = private.my_reply(p.id, p_key))
+    'mine', (select jsonb_build_object('budget', r.budget, 'area', r.area, 'benefits', r.benefits) from public.plan_replies r where r.id = private.my_reply(p.id, p_key))
   ) from public.plans p where p.id = p_plan
 $$;
 
@@ -96,9 +108,9 @@ begin
   v_name := coalesce(nullif(trim(v_name), ''), 'A friend');
   insert into public.plans (title, note, kind, host_name)
     values (trim(p_title), coalesce(trim(p_note), ''), p_kind, v_name) returning id into v_id;
-  insert into public.plan_options (plan_id, kind, label, starts_at, ends_at, cost, area, activity_id)
-    select v_id, o.kind, coalesce(trim(o.label), ''), o.starts_at, o.ends_at, o.cost, o.area, o.activity_id
-    from jsonb_to_recordset(p_options) as o(kind text, label text, starts_at timestamptz, ends_at timestamptz, cost numeric, area text, activity_id text);
+  insert into public.plan_options (plan_id, kind, label, starts_at, ends_at, cost, benefit, cost_after, area, activity_id)
+    select v_id, o.kind, coalesce(trim(o.label), ''), o.starts_at, o.ends_at, o.cost, o.benefit, o.cost_after, o.area, o.activity_id
+    from jsonb_to_recordset(p_options) as o(kind text, label text, starts_at timestamptz, ends_at timestamptz, cost numeric, benefit text, cost_after numeric, area text, activity_id text);
   -- the host is happy with everything they offered
   insert into public.plan_replies (plan_id, user_id, name, answer, votes)
     select v_id, (select auth.uid()), v_name, 'going', array_agg(id) from public.plan_options where plan_id = v_id;
@@ -118,7 +130,7 @@ language sql stable security definer set search_path = '' as $$
     and (p.owner_id = (select auth.uid()) or exists (select 1 from public.plan_replies r where r.plan_id = p.id and r.user_id = (select auth.uid())))
 $$;
 
-create function public.answer_plan(p_token text, p_key uuid, p_name text, p_answer text, p_votes uuid[], p_budget numeric default null, p_area text default null) returns jsonb
+create function public.answer_plan(p_token text, p_key uuid, p_name text, p_answer text, p_votes uuid[], p_budget numeric default null, p_area text default null, p_benefits text[] default '{}') returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare v_plan public.plans; v_reply uuid; v_votes uuid[]; v_uid uuid := (select auth.uid());
 begin
@@ -130,11 +142,11 @@ begin
   v_reply := private.my_reply(v_plan.id, p_key);
   if v_reply is null then
     if (select count(*) from public.plan_replies where plan_id = v_plan.id) >= 40 then raise exception 'This plan is full.'; end if;
-    insert into public.plan_replies (plan_id, user_id, guest_key, name, answer, votes, budget, area)
-      values (v_plan.id, v_uid, p_key, trim(p_name), p_answer, v_votes, p_budget, p_area);
+    insert into public.plan_replies (plan_id, user_id, guest_key, name, answer, votes, budget, area, benefits)
+      values (v_plan.id, v_uid, p_key, trim(p_name), p_answer, v_votes, p_budget, p_area, coalesce(p_benefits, '{}'));
   else
     update public.plan_replies set user_id = coalesce(user_id, v_uid), name = trim(p_name), answer = p_answer, votes = v_votes,
-      budget = p_budget, area = p_area, updated_at = now() where id = v_reply;
+      budget = p_budget, area = p_area, benefits = coalesce(p_benefits, '{}'), updated_at = now() where id = v_reply;
   end if;
   return private.plan_json(v_plan.id, p_key);
 end $$;
@@ -168,11 +180,11 @@ begin
   return private.plan_json(p_plan, null);
 end $$;
 
-revoke all on function private.my_reply(uuid, uuid), private.plan_json(uuid, uuid) from public, anon, authenticated;
+revoke all on function private.my_reply(uuid, uuid), private.plan_json(uuid, uuid), private.pays(numeric, numeric, text, text[]) from public, anon, authenticated;
 revoke all on function public.create_plan(text, text, text, jsonb), public.my_plans(), public.settle_plan(uuid, text, uuid[]) from public, anon;
 grant execute on function public.create_plan(text, text, text, jsonb), public.my_plans(), public.settle_plan(uuid, text, uuid[]) to authenticated;
-revoke all on function public.get_plan(text, uuid), public.answer_plan(text, uuid, text, text, uuid[], numeric, text), public.suggest_option(text, uuid, text, text, text, timestamptz, timestamptz) from public;
-grant execute on function public.get_plan(text, uuid), public.answer_plan(text, uuid, text, text, uuid[], numeric, text), public.suggest_option(text, uuid, text, text, text, timestamptz, timestamptz) to anon, authenticated;
+revoke all on function public.get_plan(text, uuid), public.answer_plan(text, uuid, text, text, uuid[], numeric, text, text[]), public.suggest_option(text, uuid, text, text, text, timestamptz, timestamptz) from public;
+grant execute on function public.get_plan(text, uuid), public.answer_plan(text, uuid, text, text, uuid[], numeric, text, text[]), public.suggest_option(text, uuid, text, text, text, timestamptz, timestamptz) to anon, authenticated;
 
 -- memories can remember where you were and what kind of thing you did
 alter table public.moments

@@ -181,7 +181,7 @@
 /* ---------- Layout ---------- */
 .page-title, #dlg-title { text-wrap: balance; }
 #dlg-title { line-height: 1.25; }
-.empty-state h3, .section-header h2 { text-wrap: balance; }
+.empty-state h2, .section-header h2 { text-wrap: balance; }
 .empty-state p, .page-subtitle { text-wrap: pretty; }
 
 /* phone layout, used at every screen size */
@@ -390,12 +390,7 @@ body { background: color-mix(in oklab, var(--lavender) 35%, var(--background)); 
 .result-bar { display: flex; align-items: center; justify-content: space-between; margin: var(--s1) 0; font-size: 14px; color: var(--muted-foreground); }
 
 .act-detail > p { font-size: 15px; line-height: 1.55; }
-.act-detail > .notice { margin-bottom: var(--s2); padding: 8px 13px; border-radius: 10px; background: var(--butter); font-size: 13px; }
 .act-detail > .small-print { font-size: 12.5px; }
-.costs { margin: var(--s3) 0 var(--s1); font-size: 15px; }
-.costs > div { display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--border); }
-.costs dd { margin: 0; font-variant-numeric: tabular-nums; }
-.costs .total { font-weight: 700; }
 .act-detail .btn-stack { margin-bottom: 0; }
 
 /* ---------- Plans ---------- */

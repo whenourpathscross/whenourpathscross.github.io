@@ -1,3 +1,33 @@
+# Fixes from the design review (25 December 2026)
+Numbers match the design review. Left alone on purpose: 2 (password reset), 3 (real activities), 16 (activity cards) and 22 (always the phone view).
+
+**Plans**
+- 1: "Suits the group best" uses the price each person would really pay. The answer form asks, optionally, if they have a benefit such as SG Culture Pass.
+- 9: the button on an activity now says "Plan this with friends". "Invite friends" only ever means sharing the link.
+- 13: "Join what I'm doing" plans say "It's on". There's nothing to confirm, and the calendar button is there straight away.
+- 14: counts say who is really coming, such as "1 friend going, 1 maybe".
+- 20: no "Cost not given" on plans like studying, and confirmed plans say they're confirmed.
+
+**Friends and lists**
+- 10: Remove and Block have words, tucked under "More".
+- 11: blocked people are listed at the bottom of My friends, with an Unblock button.
+- 12: removing a bucket list item or free time can be undone for 8 seconds.
+- 15: My friends has its own icon in the header, and pages that need friends link to it.
+
+**Accessibility**
+- 4, 5: Tab stays inside pop-ups, focus goes back to the button you came from, and choosing a filter keeps your place.
+- 6, 7: darker example text, clear box outlines, and an obvious ring around the box you're in.
+- 8: headings no longer skip a level.
+
+**Look**
+- 17: Filters opens with just price. The rest fold away and show what's chosen.
+- 18: the page is called Memories, like the menu.
+- 19, 21, 25: round paper swatches, better spaced dropdown arrows, and no single words left on their own line.
+- 23: a help page, linked at the bottom of every page.
+- 24: styles for removed features are gone (the main style file is 28% smaller).
+
+---
+
 # Mobile design pass (23 December 2026)
 New file `css/phone.css`, loaded last, plus changes in `js/app.js`.
 - **Text:** 4 sizes (28, 20, 16, 14) instead of 13, and 2 weights instead of 6. Grey text is darker.

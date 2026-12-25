@@ -37,4 +37,9 @@ assert.equal(r.place, null);
 const spots = (votes) => ({ options: [opt("run", "activity", { area: "North" }), opt("city", "place", { area: "Central" }), opt("yishun", "place", { area: "North" })], replies: votes.map((v) => ({ answer: "going", votes: ["run", ...v] })) });
 assert.equal(recommend(spots([["city", "yishun"]]), now).place.id, "yishun");
 assert.equal(recommend(spots([["city"], ["city"], ["city", "yishun"]]), now).place.id, "city");
+
+// issue 1: equal votes, and everyone has the pass that makes the $30 one free
+const deal = (over, pays) => ({ options: [opt("show", "activity", { cost: 30, over, pays }), opt("craft", "activity", { cost: 18, pays: 18 })], replies: [1, 2, 3].map(() => ({ answer: "going", votes: ["show", "craft"] })) });
+assert.equal(recommend(deal(0, 0), now).activity.id, "show");
+assert.equal(recommend(deal(1, 30), now).activity.id, "craft"); // nobody has it: the full price counts
 console.log("logic: all checks passed");

@@ -194,6 +194,7 @@
     mo.data.forEach((m) => ids.add(m.user_id));
     sl.data.forEach((x) => ids.add(x.user_id));
     le.data.forEach((x) => ids.add(x.sender_id).add(x.recipient_id));
+    (db.blocks || []).forEach((id) => ids.add(id)); // so the blocked list can show names
     ids.delete(myId());
     const profiles = {};
     if (ids.size) {
@@ -258,14 +259,14 @@
   }, 20000);
 
   /* run a Supabase change, then reload friends/moments and redraw */
-  async function socialChange(run, okMsg) {
+  async function socialChange(run, okMsg, undo) {
     try {
       const { error } = await run();
       if (error) throw error;
       await loadSocial();
       render();
       if (dlg) renderDialog();
-      if (okMsg) toast(okMsg);
+      if (okMsg) toast(okMsg, undo);
     } catch (err) {
       toast(err?.message || "Couldn’t do that just now. Please try again.");
     }
@@ -313,6 +314,7 @@
       friends,
       allProfiles: Object.values(social.profiles),
       friendships,
+      blocked: [...blocked].map((id) => ({ id, name: social.profiles[id]?.display_name || "Someone" })),
       slots: social.slots.filter((x) => x.user_id === "me" || fset.has(x.user_id)),
       letters: social.letters.filter((l) => l.sender_id === "me" || !blocked.has(l.sender_id)),
       moments: social.moments.filter((m) => m.user_id === "me" || fset.has(m.user_id)),
@@ -368,21 +370,24 @@
   }
 
   function shell(content, data) {
+    const helpLink = `<footer class="page-foot"><a class="more-link" href="${href("/help")}">Help</a></footer>`;
     // guests opening an invitation get a plain page: no tabs, no sign-in
     if (PAGE === "join")
-      return `<div class="app-shell is-guest"><header class="topbar">${brand()}<span class="guest-tag">Invitation</span></header><main class="page-content" id="main-content">${content}</main></div>`;
+      return `<div class="app-shell is-guest"><header class="topbar">${brand()}<span class="guest-tag">Invitation</span></header><main class="page-content" id="main-content" tabindex="-1">${content}${helpLink}</main></div>`;
     const news = data?.notifications.some((n) => !n.read_at);
+    const asked = data?.friendships.some((f) => f.status === "pending" && f.recipient_id === "me");
     return `<div class="app-shell">
   <header class="topbar">
     <a href="${href("/")}" class="no-underline text-foreground" aria-label="CrossPaths home">${brand()}</a>
     <div class="topbar-actions">
+      ${db.user ? btn({ variant: "ghost", size: "icon", cls: "bell", to: "/friends", attrs: `title="My friends" aria-label="My friends${asked ? " (new request)" : ""}"${PAGE === "friends" ? ' aria-current="page"' : ""}`, html: icon("users") + (asked ? '<span class="bell-dot"></span>' : "") }) : ""}
       ${btn({ variant: "ghost", size: "icon", cls: "bell", to: "/notifications", attrs: `title="Notifications" aria-label="Notifications${news ? " (new)" : ""}"`, html: icon("bell") + (news ? '<span class="bell-dot"></span>' : "") })}
       ${db.user
         ? btn({ variant: "ghost", size: "icon", attrs: 'data-open="profile" aria-label="Your profile"', html: avatar(data?.profile?.display_name) })
         : btn({ variant: "ghost", size: "sm", attrs: 'data-open="auth"', html: `Sign in ${icon("chevron-right")}` })}
     </div>
   </header>
-  <main class="page-content" id="main-content">${content}</main>
+  <main class="page-content" id="main-content" tabindex="-1">${content}${PAGE === "help" ? "" : helpLink}</main>
   <nav class="bottom-nav" aria-label="Main navigation">${NAV.map((n) => navLink(n, data)).join("")}</nav>
 </div>`;
   }
@@ -390,7 +395,7 @@
   const pageHeader = ({ title, subtitle, action }) =>
     `<div class="greeting"><div><h1 class="page-title">${esc(title).replace(/ ♡$/, "&nbsp;♡")}</h1><p class="page-subtitle">${subtitle}</p></div>${action ?? ""}</div>`;
   const emptyState = ({ title, text, action = "" }) =>
-    `<div class="empty-state"><span class="empty-mark">${icon("heart")}</span><h3>${title}</h3><p>${text}</p>${action ? `<div class="empty-action">${action}</div>` : ""}</div>`;
+    `<div class="empty-state"><span class="empty-mark">${icon("heart")}</span><h2>${title}</h2><p>${text}</p>${action ? `<div class="empty-action">${action}</div>` : ""}</div>`;
   const section = (title, hint, body, link = "") =>
     `<section class="block"><div class="section-header"><div><h2>${title}</h2>${hint ? `<p class="section-hint">${hint}</p>` : ""}</div>${link}</div>${body}</section>`;
   const tabs = (act, current, items) =>
@@ -451,7 +456,7 @@
     const good = row(ACTIVITIES.filter((a) => a.sustainable || a.category === "volunteering"), 5);
     const more = (query, label) => `<a class="more-link" href="${href("/discover")}${query}" aria-label="See all: ${label}">See all${icon("chevron-right")}</a>`;
     const upcoming = (data?.plans || []).filter((p) => p.status !== "cancelled" && !isOver(p));
-    const next = upcoming.find((p) => p.status === "confirmed") || upcoming[0];
+    const next = upcoming.find(isOn) || upcoming[0];
     // with something planned, that comes first. Otherwise, the way in to finding something
     const lead = next
       ? `<h1 class="page-title hello">Hello, ${esc(first)}&nbsp;♡</h1>${nextUp(next)}`
@@ -475,7 +480,7 @@ ${good ? section("Do some good together", "Volunteering and sustainable things."
     const place = finalOf(p, "place");
     const answers = p.replies.filter((r) => !r.host).length;
     const line = t ? [timeLabel(t), place?.label].filter(Boolean).map(esc).join(" · ") : p.is_owner ? (answers ? `${answers} ${answers === 1 ? "friend has" : "friends have"} answered. Ready when you are.` : "Nobody has answered yet.") : `Waiting for ${esc(p.host)} to confirm.`;
-    return `<a class="next-up${t ? " is-confirmed" : ""}" href="${href("/plans")}#${p.id}"><span class="kicker">${t ? "Next up" : "In progress"}</span><h2>${esc(p.title)}</h2><p>${line}</p><span class="${cn(BTN_BASE, BTN_VARIANT.default, BTN_SIZE.default)}">${t ? "See the details" : p.is_owner && answers ? "See what suits everyone" : p.is_owner ? "Invite friends" : "See the plan"}</span></a>`;
+    return `<a class="next-up${t ? " is-confirmed" : ""}" href="${href("/plans")}#${p.id}"><span class="kicker">${t ? "Next up" : "In progress"}</span><h2>${esc(p.title)}</h2><p>${line}</p><span class="${cn(BTN_BASE, BTN_VARIANT.default, BTN_SIZE.default)}">${t ? "See the details" : p.is_owner && answers ? "See what suits everyone" : "See the plan"}</span></a>`;
   }
 
   const NO_FILTERS = { category: "", budget: "", benefit: "", area: "", when: "" };
@@ -492,6 +497,7 @@ ${good ? section("Do some good together", "Volunteering and sustainable things."
     area: ["Where", [["", "Anywhere"], ...AREAS.map((a) => [a, a])]],
     when: ["When", [["", "Any day"], ["weekday", "Weekdays"], ["weekend", "Weekends"]]],
   };
+  const filterLabel = (k) => (FILTERS[k][1].find(([v]) => v === filters[k]) || [])[1] || filters[k];
   const passes = (a) =>
     (!filters.category || (filters.category === "sustainable" ? a.sustainable : a.category === filters.category)) &&
     (filters.budget === "" || a.priceAfter <= Number(filters.budget)) &&
@@ -505,7 +511,7 @@ ${good ? section("Do some good together", "Volunteering and sustainable things."
     const on = Object.entries(FILTERS).filter(([k]) => filters[k] !== "");
     return `${pageHeader({ title: "Discover", subtitle: "Look around freely. No account needed." })}
 <div class="chips" role="group" aria-label="Filters and types"><button type="button" class="chip" data-open="filters">${icon("sliders-horizontal")}Filters${on.length ? `<span class="count" aria-label="${on.length} on">${on.length}</span>` : ""}</button>${chip("", "All")}${Object.entries(CATEGORIES).map(([id, c]) => chip(id, c.label, c.icon)).join("")}${chip("sustainable", "Sustainable", "leaf")}</div>
-${on.length ? `<div class="on-row">${on.map(([k, [, options]]) => { const label = (options.find(([v]) => v === filters[k]) || [])[1] || filters[k]; return `<button type="button" class="chip is-on" data-act="filter-off" data-id="${k}" aria-label="Remove filter: ${esc(label)}">${esc(label)}${icon("x")}</button>`; }).join("")}</div>` : ""}
+${on.length ? `<div class="on-row">${on.map(([k]) => { const label = filterLabel(k); return `<button type="button" class="chip is-on" data-act="filter-off" data-id="${k}" aria-label="Remove filter: ${esc(label)}">${esc(label)}${icon("x")}</button>`; }).join("")}</div>` : ""}
 <div class="result-bar"><p role="status">${list.length} ${list.length === 1 ? "activity" : "activities"}</p>${on.length || filters.category ? '<button type="button" class="more-link" data-act="clear-filters">Clear all</button>' : `<button type="button" class="more-link" data-open="prefs">${icon("sparkles")}Tune my picks</button>`}</div>
 ${list.length ? `<div class="act-list">${list.map(activityCard).join("")}</div>` : emptyState({ title: "Nothing fits all of that", text: "Try a wider price range or another area.", action: btn({ attrs: 'data-act="clear-filters"', html: "Clear filters" }) })}
 <details class="note-card"><summary>Where activities will come from</summary><p>These are proposed sources. None of them is connected to CrossPaths yet, and the activities above are samples.</p><ul>${Object.entries(SOURCES)
@@ -517,25 +523,33 @@ ${list.length ? `<div class="act-list">${list.map(activityCard).join("")}</div>`
   const dayFmt = (d) => dateFmt(d, { weekday: "short", day: "numeric", month: "short" });
   const timeLabel = (o) => `${dayFmt(o.starts_at)}, ${timeFmt(o.starts_at)} – ${timeFmt(o.ends_at)}`;
   const optionLabel = (o) => (o.kind === "time" ? timeLabel(o) : o.label);
-  const finalOf = (p, kind) => p.options.find((o) => o.kind === kind && p.final.includes(o.id));
+  // "join what I'm doing" is happening from the start: there's nothing to vote on or confirm
+  const isOn = (p) => p.status === "confirmed" || (p.kind === "casual" && p.status === "open");
+  const finalOf = (p, kind) => p.options.find((o) => o.kind === kind && (p.final.includes(o.id) || (p.kind === "casual" && !o.suggested_by)));
   const isOver = (p) => p.options.filter((o) => o.kind === "time" && (p.status !== "confirmed" || p.final.includes(o.id))).every((o) => new Date(o.ends_at) < Date.now());
   const inviteLink = (p) => new URL(href("/join") + "#" + p.token, location.href).href;
   const coming = (p) => p.replies.filter((r) => r.answer !== "no").length;
+  function friendsIn(p) {
+    const n = (answer) => p.replies.filter((r) => !r.host && r.answer === answer).length;
+    const [going, maybe, no] = [n("going"), n("maybe"), n("no")];
+    return [going ? `${going} ${going === 1 ? "friend" : "friends"} going` : "", maybe ? `${maybe} maybe` : "", !going && !maybe ? (no ? "No one can make it yet" : "No answers yet") : ""].filter(Boolean).join(", ");
+  }
   const ANSWERS = { going: "Going", maybe: "Maybe", no: "Can’t make it" };
 
   function planRow(p) {
     const t = finalOf(p, "time") || (p.options.filter((o) => o.kind === "time").length === 1 ? p.options.find((o) => o.kind === "time") : null);
-    const state = p.status === "confirmed" ? "Confirmed" : p.status === "cancelled" ? "Cancelled" : p.is_owner && p.replies.length > 1 ? "To confirm" : "Open";
-    return `<a class="list-row plan-row" href="${href("/plans")}#${p.id}"><div class="list-row-main"><strong>${esc(p.title)}</strong><p>${t ? timeLabel(t) : "Time still being decided"}</p><p>${p.is_owner ? "You’re hosting" : `${esc(p.host)} is hosting`} · ${coming(p)} in so far</p></div><span class="tag${p.status === "confirmed" ? " tag-green" : ""}">${state}</span>${icon("chevron-right")}</a>`;
+    const state = p.status === "confirmed" ? "Confirmed" : isOn(p) ? "It’s on" : p.status === "cancelled" ? "Cancelled" : p.is_owner && p.replies.length > 1 ? "To confirm" : "Open";
+    return `<a class="list-row plan-row" href="${href("/plans")}#${p.id}"><div class="list-row-main"><strong>${esc(p.title)}</strong><p>${t ? timeLabel(t) : "Time still being decided"}</p><p>${p.is_owner ? "You’re hosting" : `${esc(p.host)} is hosting`} · ${friendsIn(p)}</p></div><span class="tag${isOn(p) ? " tag-green" : ""}">${state}</span>${icon("chevron-right")}</a>`;
   }
 
-  function costOf(o) {
+  function costOf(o, casual) {
     const a = o.activity_id && activityById(o.activity_id);
     if (a && a.benefit && Number(o.cost) === a.price) return costLine(a);
+    if (o.cost == null && casual) return "";
     return o.cost == null ? "Cost not given" : `<strong>${money(o.cost)}</strong>${Number(o.cost) ? " each" : ""}`;
   }
-  const optionMeta = (o) =>
-    [o.kind === "activity" ? costOf(o) : "", o.area ? esc(o.area) : "", o.suggested_by ? `Suggested by ${esc(o.suggested_by)}` : ""].filter(Boolean).join(" · ");
+  const optionMeta = (o, casual) =>
+    [o.kind === "activity" ? costOf(o, casual) : "", o.area ? esc(o.area) : "", o.suggested_by ? `Suggested by ${esc(o.suggested_by)}` : ""].filter(Boolean).join(" · ");
   const KINDS = [
     ["activity", "What", "sparkles"],
     ["time", "When", "clock"],
@@ -543,20 +557,19 @@ ${list.length ? `<div class="act-list">${list.map(activityCard).join("")}</div>`
   ];
 
   /* one line per kind, used for the recommendation and for the confirmed plan */
-  const arrangement = (picked, why = () => "") =>
+  const arrangement = (picked, why = () => "", casual = false) =>
     KINDS.filter(([k]) => picked[k])
-      .map(([k, , ic]) => `<li>${icon(ic)}<div><strong>${esc(optionLabel(picked[k]))}</strong><p>${[optionMeta(picked[k]), why(k, picked[k])].filter(Boolean).join(" · ")}</p></div></li>`)
+      .map(([k, , ic]) => `<li>${icon(ic)}<div><strong>${esc(optionLabel(picked[k]))}</strong><p>${[optionMeta(picked[k], casual), why(k, picked[k])].filter(Boolean).join(" · ")}</p></div></li>`)
       .join("");
 
   function resultsBlock(p) {
     const total = coming(p);
-    if (p.status === "confirmed") {
+    if (isOn(p)) {
       const a = finalOf(p, "activity");
       const link = a && activityById(a.activity_id);
-      return `<section class="plan-card is-confirmed"><svg class="cross${ui.celebrate === p.id ? " play" : ""}" viewBox="0 0 44 48" fill="none" aria-hidden="true"><path class="path" d="M8 43C8 24 32 28 32 8" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"></path><path class="path" d="M36 43C36 24 12 28 12 8" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"></path><path class="heart" d="M22 18C10 9 15 1 22 7C29 1 34 9 22 18Z" fill="currentColor"></path></svg><h2>It’s happening</h2><p class="next-step">Put it in your calendar and you’re set.</p><ul class="arrangement">${arrangement(Object.fromEntries(KINDS.map(([k]) => [k, finalOf(p, k)])))}</ul>
+      return `<section class="plan-card is-confirmed"><svg class="cross${ui.celebrate === p.id ? " play" : ""}" viewBox="0 0 44 48" fill="none" aria-hidden="true"><path class="path" d="M8 43C8 24 32 28 32 8" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"></path><path class="path" d="M36 43C36 24 12 28 12 8" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"></path><path class="heart" d="M22 18C10 9 15 1 22 7C29 1 34 9 22 18Z" fill="currentColor"></path></svg><h2>It’s happening</h2><p class="next-step">Put it in your calendar and you’re set.</p><ul class="arrangement">${arrangement(Object.fromEntries(KINDS.map(([k]) => [k, finalOf(p, k)])), undefined, p.kind === "casual")}</ul>
 <div class="btn-stack">${btn({ attrs: `data-act="calendar" data-id="${p.id}"`, html: `${icon("calendar-plus")}Add to my calendar` })}<a class="${cn(BTN_BASE, BTN_VARIANT.outline, BTN_SIZE.default)}" href="${esc(googleCalendar(p))}" target="_blank" rel="noopener">Open in Google Calendar</a>${link && officialLink(link) ? `<a class="more-link" href="${esc(officialLink(link))}" target="_blank" rel="noopener">Official site${icon("external-link")}</a>` : ""}</div></section>`;
     }
-    if (p.kind === "casual") return `<section class="plan-card"><ul class="arrangement">${arrangement(Object.fromEntries(KINDS.map(([k]) => [k, p.options.find((o) => o.kind === k)])))}</ul></section>`;
     const best = recommend(p, Date.now());
     const why = (k, o) => {
       const v = votesFor(p, o);
@@ -568,7 +581,7 @@ ${list.length ? `<div class="act-list">${list.map(activityCard).join("")}</div>`
     };
     const recommended =
       p.replies.length > 1
-        ? `<section class="plan-card is-best"><h2>${icon("sparkles")}Suits the group best</h2><ul class="arrangement">${arrangement(best, why)}</ul><p class="small-print">Worked out from everyone’s votes, budgets and areas. Budgets are never shown next to a name.</p></section>`
+        ? `<section class="plan-card is-best"><h2>${icon("sparkles")}Suits the group best</h2><ul class="arrangement">${arrangement(best, why)}</ul><p class="small-print">Worked out from everyone’s votes, budgets and areas. Nobody’s budget is shown.</p></section>`
         : `<p class="quiet-note">A recommendation appears here once a friend answers.</p>`;
     const all = KINDS.map(([k, label]) => {
       const list = p.options.filter((o) => o.kind === k);
@@ -580,7 +593,7 @@ ${list.length ? `<div class="act-list">${list.map(activityCard).join("")}</div>`
         })
         .join("")}`;
     }).join("");
-    return `${recommended}<details class="note-card" open><summary>All the votes</summary>${all}</details>`;
+    return `${recommended}<details class="note-card" open><summary>All the votes</summary><p>Out of ${total}: the host${p.replies.some((r) => !r.host && r.answer !== "no") ? `, ${friendsIn(p)}` : ""}.</p>${all}</details>`;
   }
 
   const repliesBlock = (p) =>
@@ -593,6 +606,7 @@ ${list.length ? `<div class="act-list">${list.map(activityCard).join("")}</div>`
     const last = guestDetails();
     const checked = (v) => (v ? " checked" : "");
     const ask = p.status === "open" && p.kind === "group";
+    const deals = [...new Set(p.options.map((o) => o.benefit).filter((b) => BENEFITS[b]))];
     return `<form class="modal-form reply-form" data-form="reply" data-id="${p.token}">
 ${field("Your name", `name="name" required maxlength="60" autocomplete="given-name" value="${esc(me?.name || db.profile?.display_name || last.name || "")}"`)}
 <fieldset class="answers"><legend>Are you in?</legend>${Object.entries(ANSWERS).map(([v, t]) => `<label class="pill"><input type="radio" name="answer" value="${v}" required${checked(me?.answer === v)}><span>${t}</span></label>`).join("")}</fieldset>
@@ -605,7 +619,8 @@ ${ask
         }).join("")}
 <div class="form-row"><label class="form-field"><span>Comfortable spending</span><select name="budget">${[["", "Not saying"], ["0", "Free only"], ["10", "Up to $10"], ["20", "Up to $20"], ["50", "Up to $50"]].map(([v, t]) => `<option value="${v}"${p.mine?.budget != null && String(Number(p.mine.budget)) === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>
 <label class="form-field"><span>Coming from</span><select name="area"><option value="">Not saying</option>${AREAS.map((a) => `<option${p.mine?.area === a ? " selected" : ""}>${a}</option>`).join("")}</select></label></div>
-<p class="small-print">Both are optional. They only help pick something fair, and are never shown next to your name.</p></div>`
+${deals.length ? `<fieldset class="answers wrap"><legend>Do you have ${deals.length > 1 ? "any of these" : "this"}? <small>It can lower your price</small></legend>${deals.map((b) => `<label class="pill"><input type="checkbox" name="benefits" value="${esc(b)}"${checked(p.mine?.benefits?.includes(b))}><span>${esc(BENEFITS[b].name)}</span></label>`).join("")}</fieldset>` : ""}
+<p class="small-print">These are optional. They only help pick something fair, and are never shown next to your name.</p></div>`
       : ""}
 <p role="alert" class="form-error" hidden></p>
 <div class="sheet-foot">${btn({ type: "submit", cls: "h-11", html: me ? "Update my answer" : "Send my answer" })}</div>
@@ -627,11 +642,11 @@ ${ask
   /* what a friend sees, in the app or in their browser */
   function friendView(p) {
     const me = p.replies.find((r) => r.me);
-    const head = planTitle(p, p.kind === "casual" ? `${esc(p.host)} is doing this anyway. Come along if you like.` : `${esc(p.host)} would like to do this with you.`);
+    const head = planTitle(p, p.kind === "casual" ? `${esc(p.host)} is doing this anyway. Come along if you like.` : `${p.status === "confirmed" ? `${esc(p.host)}’s plan is confirmed.` : `${esc(p.host)} would like to do this with you.`}`);
     if (p.status === "cancelled") return `${head}${emptyState({ title: "This one was called off", text: `${esc(p.host)} cancelled the plan. No answer needed.` })}`;
     const asking = !me || ui.editReply;
     return `${head}${!asking ? `<div class="answered" role="status">${icon("check")}<span>You said <strong>${ANSWERS[me.answer].toLowerCase()}</strong></span><button type="button" class="more-link" data-act="edit-reply">Change</button></div>` : ""}
-${!asking || p.status === "confirmed" || p.kind === "casual" ? resultsBlock(p) : ""}
+${!asking || isOn(p) ? resultsBlock(p) : ""}
 ${asking ? replyForm(p) : suggestForm(p)}
 ${repliesBlock(p)}`;
   }
@@ -647,13 +662,14 @@ ${repliesBlock(p)}`;
     const open = p.status === "open";
     const answers = p.replies.filter((r) => !r.host).length;
     const invite = (main) => btn({ variant: main ? "default" : "outline", cls: main ? "" : "square", attrs: `data-open="share" data-target="${p.id}" aria-label="Invite friends"`, html: `${icon("share-2")}${main ? "Invite friends" : ""}` });
+    const casual = p.kind === "casual";
     const confirm = (main) => btn({ variant: main ? "default" : "outline", attrs: `data-open="confirm" data-target="${p.id}"`, html: `${icon("check")}Confirm the plan` });
     return `${planTitle(p, "You’re hosting")}
-${open ? `<section class="status-card"><h2>${answers ? `${answers} ${answers === 1 ? "friend has" : "friends have"} answered` : "Send the link to get answers"}</h2><p>${answers ? "Confirm now, or wait for more people." : "Friends can answer in their browser, without the app."}</p>${steps(p)}</section>` : ""}
-${p.status === "cancelled" ? emptyState({ title: "Cancelled", text: "Anyone who opens the link will see that it’s off." }) : answers || p.status === "confirmed" || p.kind === "casual" ? resultsBlock(p) : ""}
+${open ? `<section class="status-card"><h2>${answers ? (casual ? friendsIn(p) : `${answers} ${answers === 1 ? "friend has" : "friends have"} answered`) : casual ? "Send the link so friends can join" : "Send the link to get answers"}</h2><p>${!answers ? "Friends can answer in their browser, without the app." : casual ? "Nothing to confirm. It’s on either way." : `${friendsIn(p)}. Confirm now, or wait for more people.`}</p>${casual ? "" : steps(p)}</section>` : ""}
+${p.status === "cancelled" ? emptyState({ title: "Cancelled", text: "Anyone who opens the link will see that it’s off." }) : answers || isOn(p) ? resultsBlock(p) : ""}
 ${p.status === "confirmed" || answers ? repliesBlock(p) : ""}
-${open ? `<div class="action-bar">${answers ? invite(false) + confirm(true) : invite(true)}</div>` : ""}
-<div class="plan-foot">${p.status === "confirmed" ? btn({ variant: "outline", size: "sm", attrs: `data-open="share" data-target="${p.id}"`, html: "Share link" }) : ""}${open && !answers ? btn({ variant: "ghost", size: "sm", attrs: `data-open="confirm" data-target="${p.id}"`, html: "Confirm anyway" }) : ""}${open ? "" : btn({ variant: "ghost", size: "sm", attrs: `data-act="plan-open" data-id="${p.id}"`, html: "Reopen" })}${p.status !== "cancelled" ? btn({ variant: "ghost", size: "sm", attrs: `data-act="plan-cancelled" data-id="${p.id}"`, html: "Cancel plan" }) : ""}${btn({ variant: "ghost", size: "sm", attrs: `data-act="plan-remove" data-id="${p.id}"`, html: `${icon("trash-2")}Delete` })}</div>`;
+${open ? `<div class="action-bar">${answers && !casual ? invite(false) + confirm(true) : invite(true)}</div>` : ""}
+<div class="plan-foot">${p.status === "confirmed" ? btn({ variant: "outline", size: "sm", attrs: `data-open="share" data-target="${p.id}"`, html: "Share link" }) : ""}${open && !answers && !casual ? btn({ variant: "ghost", size: "sm", attrs: `data-open="confirm" data-target="${p.id}"`, html: "Confirm anyway" }) : ""}${open ? "" : btn({ variant: "ghost", size: "sm", attrs: `data-act="plan-open" data-id="${p.id}"`, html: "Reopen" })}${p.status !== "cancelled" ? btn({ variant: "ghost", size: "sm", attrs: `data-act="plan-cancelled" data-id="${p.id}"`, html: "Cancel plan" }) : ""}${btn({ variant: "ghost", size: "sm", attrs: `data-act="plan-remove" data-id="${p.id}"`, html: `${icon("trash-2")}Delete` })}</div>`;
   }
 
   function plansPage(data) {
@@ -661,7 +677,7 @@ ${open ? `<div class="action-bar">${answers ? invite(false) + confirm(true) : in
     const id = location.hash.slice(1);
     if (data && id && id !== "free") {
       const p = data.plans.find((x) => x.id === id);
-      if (p) return back + (p.is_owner ? hostView(p) : friendView(p)) + (p.status === "confirmed" && isOver(p) ? `<div class="btn-stack">${btn({ variant: "secondary", attrs: `data-open="moment" data-target="${p.id}"`, html: `${icon("camera")}Save the memory` })}</div>` : "");
+      if (p) return back + (p.is_owner ? hostView(p) : friendView(p)) + (isOn(p) && isOver(p) ? `<div class="btn-stack">${btn({ variant: "secondary", attrs: `data-open="moment" data-target="${p.id}"`, html: `${icon("camera")}Save the memory` })}</div>` : "");
       return back + (social.ready ? emptyState({ title: "That plan isn’t here", text: "It may have been deleted by its host." }) : loading);
     }
     const free = id === "free";
@@ -712,6 +728,7 @@ ${done.length ? `<h2 class="sub-heading">Past and cancelled</h2><div class="list
 <div class="list-stack">${mine.map((s) => row(s, "You · ", btn({ size: "icon", variant: "ghost", attrs: `data-act="slot-delete" data-id="${s.id}" aria-label="Remove free time"`, html: icon("trash-2") }))).join("")}${theirs.map((s) => row(s, `${esc(friendName(s.user_id))} · `, btn({ size: "sm", variant: "outline", attrs: `data-open="plan" data-start="${localInput(s.starts_at)}"`, html: "Plan" }))).join("")}</div>
 ${mine.length || theirs.length ? "" : '<p class="quiet-note">No free time added for this day.</p>'}
 <div class="btn-stack">${btn({ variant: "secondary", attrs: `data-open="availability" data-start="${ymd(day)}"`, html: `${icon("plus")}Add free time` })}</div>
+${data ? friendsNote(data, "free time") : ""}
 <div class="note-card is-flat"><strong>Calendar sync <span class="tag">Proposed</span></strong><p>Reading your free time from Google, Outlook or Apple Calendar isn’t built yet. Confirmed plans can already be added to any of them.</p></div>`;
   }
 
@@ -720,12 +737,16 @@ ${mine.length || theirs.length ? "" : '<p class="quiet-note">No free time added 
 
   function memoriesPage(data) {
     const tab = ["letters", "bucket"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "scrapbook";
-    const head = pageHeader({ title: "Friendship Passport", subtitle: "Memories, not metrics. Nothing here is counted or scored." });
+    const head = pageHeader({ title: "Memories", subtitle: "Your Friendship Passport: memories, not metrics. Nothing here is scored." });
     const nav = `<div class="tabs">${[["scrapbook", "Scrapbook"], ["letters", "Letters"], ["bucket", "Bucket list"]].map(([id, label]) => `<a class="tab${tab === id ? " selected" : ""}" href="#${id}">${label}</a>`).join("")}</div>`;
     if (!data) return head + nav + signInFirst("Keep what you did together", "Photos, letters, time capsules and things you still want to do. All optional.");
     if (!social.ready) return head + nav + loading;
     return head + nav + { scrapbook, letters: lettersTab, bucket: bucketTab }[tab](data);
   }
+
+  /* letters, shared memories and shared free time all need friends, so say where to find them */
+  const friendsNote = (data, what) =>
+    `<p class="quiet-note friends-note">${data.friends.length ? `You can share ${what} with friends you’ve added.` : `Sharing ${what} needs a friend on CrossPaths.`} <a class="more-link" href="${href("/friends")}">${data.friends.length ? "My friends" : "Find a friend"}${icon("chevron-right")}</a></p>`;
 
   function scrapbook(data) {
     const cats = pastCategories();
@@ -739,6 +760,7 @@ ${mine.length || theirs.length ? "" : '<p class="quiet-note">No free time added 
           })
           .join("")}</div>`
       : emptyState({ title: "Your first page is blank", text: "After you’ve done something together, keep a photo or a line about it here.", action: add })}
+${friendsNote(data, "memories")}
 ${ideas.length ? section("More like what you’ve enjoyed", "", cardRow(ideas)) : ""}`;
   }
 
@@ -760,11 +782,12 @@ ${list.length
               variant: "ghost",
               cls: `letter-card h-auto flex-col whitespace-normal stationery-${paper(l.stationery)}`,
               attrs: `data-act="letter-open" data-id="${l.id}"`,
-              html: `<div class="envelope">${icon(isCapsule(l) ? "hourglass" : "heart")}</div><h3>${esc(l.title)}</h3><p>${state(l)}</p>${l.open_when ? `<p>Open when ${esc(l.open_when)}</p>` : ""}`,
+              html: `<div class="envelope">${icon(isCapsule(l) ? "hourglass" : "heart")}</div><strong class="letter-title">${esc(l.title)}</strong><p>${state(l)}</p>${l.open_when ? `<p>Open when ${esc(l.open_when)}</p>` : ""}`,
             })
           )
           .join("")}</div>`
-      : emptyState({ title: box === "Saved" ? "Nothing saved yet" : box === "Sent" ? "Nothing sent yet" : "No letters yet", text: "A letter arrives straight away. A time capsule stays hidden until the day you choose." })}`;
+      : emptyState({ title: box === "Saved" ? "Nothing saved yet" : box === "Sent" ? "Nothing sent yet" : "No letters yet", text: "A letter arrives straight away. A time capsule stays hidden until the day you choose." })}
+${friendsNote(data, "letters")}`;
   }
 
   function bucketTab() {
@@ -803,12 +826,12 @@ ${data.friends.length
       ? `<div class="list-stack">${data.friends
           .map(
             (t) => `<div class="list-row">${avatar(t.display_name)}<div class="list-row-main"><strong>${esc(t.display_name)}</strong><p>@${esc(t.username)} · ${esc(t.bio || "A favourite person ♡")}</p></div>
-${btn({ variant: "outline", size: "icon", attrs: `title="Send a little letter" data-open="letter" data-target="${t.id}"`, html: icon("mail") })}
-${btn({ variant: "ghost", size: "icon", attrs: `title="Remove friend" data-act="friend-remove" data-id="${t.id}"`, html: icon("trash-2") })}
-${btn({ variant: "ghost", size: "icon", attrs: `title="Block friend" data-act="friend-block" data-id="${t.id}"`, html: icon("shield-ban") })}</div>`
+${btn({ variant: "outline", size: "sm", attrs: `data-open="letter" data-target="${t.id}" aria-label="Write a letter to ${esc(t.display_name)}"`, html: `${icon("mail")}Letter` })}
+<details class="friend-more"><summary aria-label="More for ${esc(t.display_name)}">More</summary><div>${btn({ variant: "outline", size: "sm", attrs: `data-act="friend-remove" data-id="${t.id}"`, html: `${icon("trash-2")}Remove friend` })}${btn({ variant: "outline", size: "sm", attrs: `data-act="friend-block" data-id="${t.id}"`, html: `${icon("shield-ban")}Block` })}</div></details></div>`
           )
           .join("")}</div>`
-      : emptyState({ title: "Your circle starts here", text: "Share your username with someone you love, or find them with theirs.", action: btn({ attrs: 'data-open="friends"', html: `${icon("user-plus")}Find a friend` }) })}`;
+      : emptyState({ title: "Your circle starts here", text: "Share your username with someone you love, or find them with theirs.", action: btn({ attrs: 'data-open="friends"', html: `${icon("user-plus")}Find a friend` }) })}
+${data.blocked.length ? `<h2 class="sub-heading">Blocked</h2><p class="quiet-note">They can’t share anything with you, and you won’t see them in search.</p><div class="list-stack">${data.blocked.map((b) => `<div class="list-row"><div class="list-row-main"><strong>${esc(b.name)}</strong></div>${btn({ variant: "outline", size: "sm", attrs: `data-act="friend-unblock" data-id="${esc(b.id)}" aria-label="Unblock ${esc(b.name)}"`, html: "Unblock" })}</div>`).join("")}</div>` : ""}`;
   }
 
   function notificationsPage(data) {
@@ -839,7 +862,24 @@ ${btn({ variant: "ghost", size: "icon", attrs: `title="Block friend" data-act="f
     setTimeout(render);
   }
 
-  const PAGES = { home: homePage, discover: discoverPage, plans: plansPage, memories: memoriesPage, friends: friendsPage, notifications: notificationsPage, join: joinPage };
+  // an email address or link people can use to reach your group. "" = the help page leaves that line out
+  const CONTACT = "";
+  function helpPage() {
+    const qa = [
+      ["How do I plan something with friends?", "Open an activity in Discover and choose “Plan this with friends”, or go to Plans and choose “Make a plan”. Offer a few times and places, then send the link on WhatsApp or Telegram."],
+      ["Do my friends need the app?", "No. They open the link in their browser, answer and vote. Only the person making the plan needs an account."],
+      ["How does it work out what suits the group?", "It looks at the votes first, then whether something is over anyone’s budget, how close it is, and the price. If you say you have a benefit such as SG Culture Pass, your lower price is used for you. Nobody’s budget is shown to anyone. The host makes the final choice."],
+      ["What does “Join what I’m doing” mean?", "It’s for things you’re doing anyway, like lunch or studying. There’s no voting. Friends just say whether they’re coming."],
+      ["Can I change my answer?", "Yes. Open the same link on the same phone and choose “Change”."],
+      ["What’s the difference between a letter and a time capsule?", "A letter arrives straight away. A time capsule stays hidden from your friend until the day you choose. Both need your friend to have an account."],
+      ["Who can see my memories?", "Only you and the friends you tick when you add one."],
+      ["Are the activities real?", "Not yet. Anything labelled “Sample” is made up, including its price. Check the official site before going anywhere."],
+      ["Can I undo a block?", "Yes. Open My friends. Everyone you’ve blocked is listed at the bottom, with an Unblock button."],
+    ];
+    return `${pageHeader({ title: "Help", subtitle: "Short answers to common questions." })}${qa.map(([q, a]) => `<details class="note-card"><summary>${q}</summary><p>${a}</p></details>`).join("")}${CONTACT ? `<p class="quiet-note friends-note">Still stuck? <a class="more-link" href="${esc(CONTACT.includes("@") ? "mailto:" + CONTACT : CONTACT)}">Contact us</a></p>` : ""}`;
+  }
+
+  const PAGES = { help: helpPage, home: homePage, discover: discoverPage, plans: plansPage, memories: memoriesPage, friends: friendsPage, notifications: notificationsPage, join: joinPage };
 
   /* ---------- pop-ups that work without an account ---------- */
   const officialLink = (a) => a.link || SOURCES[a.source]?.link || "";
@@ -859,7 +899,7 @@ ${btn({ variant: "ghost", size: "icon", attrs: `title="Block friend" data-act="f
 ${b ? `<p class="cost-how">$${a.price} normally, −$${a.price - a.priceAfter} with ${esc(b.name)}. ${esc(b.who)}</p>` : ""}
 ${a.sample ? `<p class="small-print">Sample listing. The details${b ? ", price and benefit" : " and price"} are made up.</p>` : ""}
 ${link ? `<a class="more-link" href="${esc(link)}" target="_blank" rel="noopener">${esc(a.source)} official site${icon("external-link")}</a>` : ""}</div>
-<div class="sheet-foot">${btn({ variant: "outline", cls: "square", attrs: `data-act="bucket-save" data-id="${esc(a.id)}" aria-label="${saved ? "On your bucket list" : "Save to bucket list"}" title="${saved ? "On your bucket list" : "Save to bucket list"}"${saved ? " disabled" : ""}`, html: icon(saved ? "check" : "bookmark") })}${btn({ attrs: `data-open="plan" data-target="${esc(a.id)}"`, html: `${icon("share-2")}Invite friends` })}</div>`,
+<div class="sheet-foot">${btn({ variant: "outline", cls: "square", attrs: `data-act="bucket-save" data-id="${esc(a.id)}" aria-label="${saved ? "On your bucket list" : "Save to bucket list"}" title="${saved ? "On your bucket list" : "Save to bucket list"}"${saved ? " disabled" : ""}`, html: icon(saved ? "check" : "bookmark") })}${btn({ attrs: `data-open="plan" data-target="${esc(a.id)}"`, html: `${icon("calendar-plus")}Plan this with friends` })}</div>`,
       };
     },
     filters() {
@@ -867,7 +907,10 @@ ${link ? `<a class="more-link" href="${esc(link)}" target="_blank" rel="noopener
         title: "Filters",
         desc: "The list updates as you tap.",
         inner: `<form class="modal-form" data-form="filters">${Object.entries(FILTERS)
-          .map(([name, [label, options]]) => `<fieldset class="answers wrap"><legend>${label}</legend>${options.map(([v, t]) => `<label class="pill"><input type="radio" name="${name}" value="${v}" autocomplete="off"${filters[name] === v ? " checked" : ""}><span>${esc(t)}</span></label>`).join("")}</fieldset>`)
+          .map(([name, [label, options]], i) => {
+            const pills = `<fieldset class="answers wrap"><legend${i ? ' class="sr-only"' : ""}>${label}</legend>${options.map(([v, t]) => `<label class="pill"><input type="radio" name="${name}" value="${v}" autocomplete="off"${filters[name] === v ? " checked" : ""}><span>${esc(t)}</span></label>`).join("")}</fieldset>`;
+            return i ? `<details class="note-card filter-group"${filters[name] !== "" ? " open" : ""}><summary>${label}<span data-now="${name}">${esc(filterLabel(name))}</span></summary>${pills}</details>` : pills;
+          })
           .join("")}<div class="sheet-foot">${btn({ type: "submit", html: showCount() })}</div></form>`,
       };
     },
@@ -891,8 +934,8 @@ ${pick("budget", "I’d rather pay", [["", "Any price"], ["0", "Nothing"], ["10"
       const line = cn(BTN_BASE, BTN_VARIANT.outline, BTN_SIZE.default);
       return {
         title: d.fresh ? "Your plan is ready" : "Invite friends",
-        desc: d.fresh ? "Send the link, see the votes, then confirm." : "Anyone with this link can see the plan and answer.",
-        inner: `${d.fresh ? steps(p) : ""}<div class="btn-stack"><a class="${cn(BTN_BASE, BTN_VARIANT.default, BTN_SIZE.default)}" href="https://wa.me/?text=${encodeURIComponent(text + "\n" + url)}" target="_blank" rel="noopener">Send on WhatsApp</a><a class="${line}" href="https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}" target="_blank" rel="noopener">Send on Telegram</a>${btn({ variant: "outline", attrs: `data-act="copy-link" data-id="${p.id}"`, html: `${icon("copy")}Copy link` })}${navigator.share ? btn({ variant: "outline", attrs: `data-act="native-share" data-id="${p.id}"`, html: `${icon("share-2")}More ways to share` }) : ""}</div><p class="link-box">${esc(url)}</p>${PAGE !== "plans" || location.hash.slice(1) !== p.id ? `<a class="more-link" href="${href("/plans")}#${p.id}">See the plan${icon("chevron-right")}</a>` : ""}`,
+        desc: d.fresh ? (p.kind === "casual" ? "Send the link so friends can join you." : "Send the link, see the votes, then confirm.") : "Anyone with this link can see the plan and answer.",
+        inner: `${d.fresh && p.kind !== "casual" ? steps(p) : ""}<div class="btn-stack"><a class="${cn(BTN_BASE, BTN_VARIANT.default, BTN_SIZE.default)}" href="https://wa.me/?text=${encodeURIComponent(text + "\n" + url)}" target="_blank" rel="noopener">Send on WhatsApp</a><a class="${line}" href="https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}" target="_blank" rel="noopener">Send on Telegram</a>${btn({ variant: "outline", attrs: `data-act="copy-link" data-id="${p.id}"`, html: `${icon("copy")}Copy link` })}${navigator.share ? btn({ variant: "outline", attrs: `data-act="native-share" data-id="${p.id}"`, html: `${icon("share-2")}More ways to share` }) : ""}</div><p class="link-box">${esc(url)}</p>${PAGE !== "plans" || location.hash.slice(1) !== p.id ? `<a class="more-link" href="${href("/plans")}#${p.id}">See the plan${icon("chevron-right")}</a>` : ""}`,
       };
     },
   };
@@ -954,7 +997,7 @@ ${more("Meeting place and more", `<div class="field-group">${rows("place", (i) =
       const label = o(`act${i}`).trim();
       if (label) {
         const a = ACTIVITIES.find((x) => x.name === label);
-        out.push({ kind: "activity", label, cost: o(`cost${i}`) === "" ? null : Number(o(`cost${i}`)), area: a?.area || null, activity_id: a?.id || null });
+        out.push({ kind: "activity", label, cost: o(`cost${i}`) === "" ? null : Number(o(`cost${i}`)), benefit: a?.benefit || null, cost_after: a?.benefit ? a.priceAfter : null, area: a?.area || null, activity_id: a?.id || null });
       }
       if (o(`time${i}`)) {
         const s = fromInput(o(`time${i}`));
@@ -1039,7 +1082,7 @@ ${more("Meeting place and more", `<div class="field-group">${rows("place", (i) =
     const times = p.options.filter((o) => o.kind === "time");
     if (asked && answer !== "no" && !times.some((o) => votes.includes(o.id)) && !window.confirm("You haven’t ticked a time. Send it anyway? You can suggest another time next.")) return;
     try {
-      const args = { p_token: p.token, p_key: guestDetails().key, p_name: name, p_answer: answer, p_votes: votes, p_budget: asked ? (fd.get("budget") === "" ? null : Number(fd.get("budget"))) : p.mine?.budget ?? null, p_area: asked ? fd.get("area") || null : p.mine?.area ?? null };
+      const args = { p_token: p.token, p_key: guestDetails().key, p_name: name, p_answer: answer, p_votes: votes, p_budget: asked ? (fd.get("budget") === "" ? null : Number(fd.get("budget"))) : p.mine?.budget ?? null, p_area: asked ? fd.get("area") || null : p.mine?.area ?? null, p_benefits: asked ? fd.getAll("benefits") : p.mine?.benefits ?? [] };
       const next = await rpc("answer_plan", args);
       rememberGuest(name);
       putPlan(next);
@@ -1072,7 +1115,7 @@ ${more("Meeting place and more", `<div class="field-group">${rows("place", (i) =
       const added = withIdea.options.find((o) => !p.options.some((x) => x.id === o.id));
       putPlan(withIdea);
       // whoever suggests it is in favour of it
-      if (added && me.answer !== "no") putPlan(await rpc("answer_plan", { p_token: p.token, p_key: args.p_key, p_name: me.name, p_answer: me.answer, p_votes: [...me.votes, added.id], p_budget: p.mine?.budget ?? null, p_area: p.mine?.area ?? null }));
+      if (added && me.answer !== "no") putPlan(await rpc("answer_plan", { p_token: p.token, p_key: args.p_key, p_name: me.name, p_answer: me.answer, p_votes: [...me.votes, added.id], p_budget: p.mine?.budget ?? null, p_area: p.mine?.area ?? null, p_benefits: p.mine?.benefits ?? [] }));
       render();
       toast("Suggestion added. Everyone can vote on it now.");
     } catch (err) {
@@ -1104,7 +1147,7 @@ ${more("Meeting place and more", `<div class="field-group">${rows("place", (i) =
   };
   // shown instead when someone was in the middle of something
   const WHY_ACCOUNT = {
-    plan: ["Invite your friends", "You need a free account to send an invitation. The friends you invite don’t."],
+    plan: ["Make a plan with friends", "You need a free account to make a plan. The friends you invite don’t."],
     bucket: ["Save this for later", "You need a free account to keep a bucket list."],
     availability: ["Add your free time", "You need a free account so CrossPaths can remember it."],
   };
@@ -1135,7 +1178,8 @@ ${mode === "signup" ? "" : `<div class="auth-help">${mode === "login" ? btn({ va
     const a = d.action;
     const friendSelect = `<label class="form-field"><span>For</span><select name="friend" required><option value="">Choose a friend</option>${friends
       .map((e) => `<option value="${e.id}"${d.target === e.id ? " selected" : ""}>${esc(e.display_name)}</option>`)
-      .join("")}</select>${!friends.length ? '<small class="font-normal text-muted-foreground">Letters need a friend on CrossPaths. Add one from your profile first.</small>' : ""}</label>`;
+      .join("")}</select>${!friends.length ? '<small class="font-normal text-muted-foreground">Letters need a friend on CrossPaths.</small>' : ""}</label>`;
+    const findOne = friends.length ? "" : `<a class="more-link" href="${href("/friends")}">Find a friend${icon("chevron-right")}</a>`;
     const tomorrow = ymd(Date.now() + 864e5);
     let body = "";
     if (a === "plan") body = planForm(d, data);
@@ -1155,7 +1199,7 @@ ${field("Around… (optional)", 'name="location" maxlength="120" placeholder="Ca
 <label class="flex items-center gap-2 text-xs"><input name="visible" type="checkbox" checked>Share this time with accepted friends</label>
 <p class="text-xs text-muted-foreground">Singapore time · just this once</p>`;
     if (a === "letter" || a === "capsule")
-      body = `${friendSelect}
+      body = `${friendSelect}${findOne}
 ${field("A little title", 'name="title" maxlength="120" placeholder="Just thinking of you"')}
 <label class="form-field"><span>Your stationery</span><div class="swatches">${STATIONERY.map((e) => btn({ variant: "ghost", cls: `swatch ${e === "pink" ? "pink-bg" : "stationery-" + e} ${d.stationery === e ? "selected" : ""}`, attrs: `title="${e}" aria-label="${e} stationery" data-act="stationery" data-id="${e}"`, html: "" })).join("")}</div></label>
 <label class="form-field"><span>From the heart</span><textarea name="body" required maxlength="10000" placeholder="Dear you, …" data-preview="letter"></textarea></label>
@@ -1208,6 +1252,7 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
   }
 
   let dlgEntering = false;
+  let returnTo = null; // the button that opened the pop-up, so focus can go back to it
   let lastTrigger = null; // centre of the button that opened the dialog
   let closeTimer = null;
   const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1223,6 +1268,7 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       host.innerHTML = "";
     }
     dlgEntering = !!dlg && !host.firstElementChild;
+    document.getElementById("app").inert = !!dlg; // nothing behind a pop-up can be reached, by keyboard or screen reader
     // a pop-up gets its own step in the history, so Back closes it instead of leaving the page
     if (dlgEntering && !history.state?.popup) history.pushState({ popup: true }, "");
     if (!dlg) {
@@ -1251,7 +1297,7 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       const [title, desc] = showAuth ? WHY_ACCOUNT[dlg.why || dlg.action] || TITLES.auth : TITLES[dlg.action];
       html = dialogFrame({ text: title, cls: "font-display text-2xl" }, desc, showAuth ? authForm(dlg) : mainForm(dlg, data));
     }
-    const focused = document.activeElement?.name;
+    const held = placeOf(document.activeElement, "#dialog-root");
     // keep whatever was typed when the dialog redraws (errors, search results)
     const kept = {};
     host.querySelectorAll("input[name],select[name],textarea[name]").forEach((el) => {
@@ -1277,9 +1323,9 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       panel.style.transformOrigin = `${Math.round(lastTrigger.x - r.left)}px ${Math.round(lastTrigger.y - r.top)}px`;
     }
     lastTrigger = null;
-    const again = focused && host.querySelector(`[name="${focused}"]`);
-    // on opening, focus the sheet and not its first box, so the keyboard doesn't jump up and hide it
-    (again || (dlgEntering && panel) || host.querySelector("input:not([type=hidden]),select,textarea,[role=dialog]"))?.focus({ preventScroll: true });
+    // a redraw keeps your place. A new sheet takes focus itself, not its first box, so the keyboard doesn't jump up and hide it
+    if (sameForm && !dlgEntering && held && focusPlace(held)) return;
+    (sameForm && !dlgEntering && host.querySelector("input:not([type=hidden]),select,textarea") || panel)?.focus({ preventScroll: true });
   }
 
   // has anyone signed in on this device before? decides which side of the sign-in form shows first
@@ -1317,6 +1363,9 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
   function closeDialog() {
     if (dlg && history.state?.popup) history.back();
     dlg = null;
+    document.getElementById("app").inert = false;
+    if (returnTo && !focusPlace(returnTo)) focusPage();
+    returnTo = null;
     const host = document.getElementById("dialog-root");
     if (!host.firstElementChild || reduceMotion()) return renderDialog();
     document.body.classList.remove("modal-open");
@@ -1339,7 +1388,7 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
   }
 
   /* ---------- toasts (stand-in for sonner) ---------- */
-  function toast(msg) {
+  function toast(msg, undo) {
     let host = document.querySelector(".toaster");
     if (!host) {
       host = document.createElement("section");
@@ -1351,13 +1400,43 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
     t.className = "toast";
     t.setAttribute("role", "status");
     t.textContent = msg;
+    if (undo) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "more-link";
+      b.textContent = "Undo";
+      b.onclick = () => {
+        t.remove();
+        undo();
+      };
+      t.append(b);
+    }
     host.appendChild(t);
     while (host.children.length > 3) host.firstElementChild.remove();
     setTimeout(() => {
       t.classList.add("leaving");
       setTimeout(() => t.remove(), reduceMotion() ? 0 : 160);
-    }, 4000);
+    }, undo ? 8000 : 4000);
   }
+
+  /* ---------- keyboard focus ----------
+     Redrawing replaces every button, so remember which one had focus by what it does, then find it again. */
+  function placeOf(el, root = "#app") {
+    if (!el || !el.closest?.(root) || el.id === "main-content") return null;
+    const marks = ["data-act", "data-open", "data-target", "data-kind", "data-start", "data-id", "name", "href", ...(isTick(el) ? ["value"] : [])];
+    const find = `${root} ${el.tagName.toLowerCase()}` + marks.filter((m) => el.hasAttribute(m)).map((m) => `[${m}="${CSS.escape(el.getAttribute(m))}"]`).join("");
+    return { find, nth: [...document.querySelectorAll(find)].indexOf(el), caret: el.tagName === "INPUT" ? el.selectionStart : null };
+  }
+  function focusPlace(place) {
+    const all = document.querySelectorAll(place.find);
+    const el = all[place.nth] || all[0];
+    if (!el || el.disabled) return false;
+    el.focus({ preventScroll: true });
+    if (place.caret != null) el.setSelectionRange(place.caret, place.caret);
+    return document.activeElement === el;
+  }
+  // when that button is gone, carry on from the page's content and not from the very top
+  const focusPage = () => (document.querySelector('#app [data-open="filters"]') || document.getElementById("main-content"))?.focus({ preventScroll: true });
 
   /* ---------- actions ---------- */
   function render() {
@@ -1366,13 +1445,23 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
     // keep half-typed answers when something else redraws the page
     const typed = [...document.querySelectorAll("#app form :is(input, select)")].map((el) => [el.form.dataset.form, el.name, el.value, isTick(el), el.checked]);
     const before = PAGE + location.hash;
+    const place = placeOf(document.activeElement);
+    const same = lastDrawn === before;
+    const strips = [...document.querySelectorAll("#app :is(.chips, .card-row)")].map((x) => x.scrollLeft);
+    const folds = [...document.querySelectorAll("#app details")].map((x) => x.open);
     document.getElementById("app").innerHTML = shell(page(data), data);
-    if (typed.length && lastDrawn === before && !ui.freshForms)
+    if (same) {
+      document.querySelectorAll("#app :is(.chips, .card-row)").forEach((x, i) => strips[i] && (x.scrollLeft = strips[i]));
+      const now = document.querySelectorAll("#app details");
+      if (now.length === folds.length) now.forEach((x, i) => (x.open = folds[i]));
+    }
+    if (typed.length && same && !ui.freshForms)
       document.querySelectorAll("#app form :is(input, select)").forEach((el) => {
         const was = typed.find(([f, n, v, tick]) => f === el.form.dataset.form && n === el.name && tick === isTick(el) && (!tick || v === el.value));
         if (was && was[3]) el.checked = was[4];
         else if (was) el.value = was[2];
       });
+    if (place && !focusPlace(place)) focusPage();
     lastDrawn = before;
     ui.freshForms = false;
     markSeen(data);
@@ -1608,6 +1697,7 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
 
   function act(name, id, el) {
     const fs = social.friendships;
+    const nameOf = (who) => social.profiles[who]?.display_name || "this person";
     switch (name) {
       case "close":
         return closeDialog();
@@ -1631,16 +1721,22 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       case "friend-cancel":
         return socialChange(() => sb.from("friendships").delete().eq("id", id), "Request cancelled");
       case "friend-remove": {
-        if (!window.confirm("Remove this friend?")) return;
+        if (!window.confirm(`Remove ${nameOf(id)} from your friends? You can add them again later.`)) return;
         const f = fs.find((x) => otherOf(x) === id);
         return f && socialChange(() => sb.from("friendships").delete().eq("id", f.id), "Friend removed");
       }
       case "friend-block": {
-        if (!window.confirm("Block this person and stop private sharing?")) return;
+        if (!window.confirm(`Block ${nameOf(id)}? They’ll be removed from your friends and hidden from your search. You can unblock them at the bottom of this page.`)) return;
         db.blocks = [...(db.blocks || []), id];
         save();
         const f = fs.find((x) => otherOf(x) === id);
         return f ? socialChange(() => sb.from("friendships").delete().eq("id", f.id), "Blocked") : render();
+      }
+      case "friend-unblock": {
+        const name = nameOf(id);
+        db.blocks = (db.blocks || []).filter((x) => x !== id);
+        refresh();
+        return toast(`${name} is unblocked. You can add them as a friend again.`);
       }
       case "friend-add": {
         const existing = fs.find((f) => otherOf(f) === id);
@@ -1654,8 +1750,10 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
           return sb.from("friendships").insert({ recipient_id: fromMe(id) });
         }, "Friend request sent ♡");
       }
-      case "slot-delete":
-        return socialChange(() => sb.from("slots").delete().eq("id", id), "Free time removed");
+      case "slot-delete": {
+        const s = social.slots.find((x) => x.id === id);
+        return socialChange(() => sb.from("slots").delete().eq("id", id), "Free time removed", () => socialChange(() => sb.from("slots").insert({ starts_at: s.starts_at, ends_at: s.ends_at, location: s.location, visible: s.visible }), "Free time is back"));
+      }
       case "category":
         filters.category = id;
         return keepFilters();
@@ -1725,9 +1823,15 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
         b.done = !b.done;
         return refresh();
       }
-      case "bucket-remove":
-        db.bucket = db.bucket.filter((x) => x.id !== id);
-        return refresh();
+      case "bucket-remove": {
+        const at = db.bucket.findIndex((x) => x.id === id);
+        const [gone] = db.bucket.splice(at, 1);
+        refresh();
+        return toast("Removed from your bucket list", () => {
+          db.bucket.splice(at, 0, gone);
+          refresh();
+        });
+      }
       case "week":
         ui.weekOffset = Math.max(0, ui.weekOffset + Number(id));
         ui.day = ""; // first day of the new week (today on this week)
@@ -1780,6 +1884,7 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       renderDialog();
       return location.replace(link.href);
     }
+    if (!dlg) returnTo = placeOf(e.target.closest("[data-open], [data-act]"));
     const opener = e.target.closest("[data-open]");
     if (opener) {
       e.preventDefault();
@@ -1840,6 +1945,8 @@ ${btn({ variant: "outline", attrs: 'data-act="sign-out"', html: "Sign out" })}`;
       filters[el.name] = el.value;
       keepFilters();
       document.querySelector("#dialog-root .sheet-foot .btn").textContent = showCount();
+      const now = document.querySelector(`#dialog-root [data-now="${el.name}"]`);
+      if (now) now.textContent = filterLabel(el.name);
       return;
     }
     if (/^time\d$/.test(el.name)) showPickedTimes();

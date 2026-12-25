@@ -28,7 +28,7 @@
      and the activity and meeting place are chosen together so they end up in the same area when possible. */
   function recommend(plan, now) {
     const score = (o) => (o ? votesFor(plan, o) - 2 * o.over + 0.5 * o.near : 0);
-    const cost = (o) => (o?.cost == null ? Infinity : Number(o.cost));
+    const cost = (o) => Number(o?.pays ?? o?.cost ?? Infinity); // what the friends coming would really pay
     const of = (kind) => plan.options.filter((o) => o.kind === kind);
     const orNone = (list) => (list.length ? list : [null]);
     const apart = (a, p) => (a?.area && p?.area && a.area !== p.area ? 1 : 0);
